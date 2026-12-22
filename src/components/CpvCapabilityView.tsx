@@ -15,6 +15,7 @@ import {
 } from 'recharts';
 import { Award, TrendingUp, AlertCircle, CheckCircle2 } from 'lucide-react';
 import type { CapabilityMetrics, OverviewPayload } from '../types';
+import { InfoTooltip } from './InfoTooltip';
 
 interface Props {
   overview: OverviewPayload;
@@ -22,6 +23,7 @@ interface Props {
 }
 
 type CpvMetricKey = 'finalTiterGL' | 'totalPenicillinKg' | 'durationH' | 'meanTempC' | 'meanPh';
+type TableMode = 'compare' | 'raman' | 'operator' | 'recipe';
 
 const METRIC_CONFIG: Record<
   CpvMetricKey,
@@ -72,13 +74,16 @@ const METRIC_CONFIG: Record<
 
 function capBadge(cpk: number | null) {
   if (cpk === null) return { label: 'N/A', cls: 'bg-slate-100 text-slate-600' };
-  if (cpk >= 1.0) return { label: 'Capable', cls: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' };
-  if (cpk >= 0.67) return { label: 'Marginal', cls: 'bg-amber-50 text-amber-700 ring-1 ring-amber-200' };
+  if (cpk >= 1.0) return { label: 'Capable', cls: 'bg-teal-50 text-teal-800 ring-1 ring-teal-200' };
+  if (cpk >= 0.67) return { label: 'Marginal', cls: 'bg-amber-50 text-amber-800 ring-1 ring-amber-200' };
   return { label: 'Incapable', cls: 'bg-rose-50 text-rose-700 ring-1 ring-rose-200' };
 }
 
 export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch }) => {
   const [metric, setMetric] = useState<CpvMetricKey>('finalTiterGL');
+  const [tableMode, setTableMode] = useState<TableMode>('compare');
+  const [highlightNelson, setHighlightNelson] = useState<boolean>(false);
+
   const cfg = METRIC_CONFIG[metric];
 
   const ramanRegime = overview.cpvByRegime['Raman PAT / APC (B061-B090)'];
@@ -96,26 +101,28 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
       ? (((opRegime.titer.std - ramanRegime.titer.std) / opRegime.titer.std) * 100).toFixed(0)
       : '0';
 
-  // Campaign I-Chart series across all 100 batches
+  const nelsonCount = Object.keys(overview.nelsonFlags).length;
+
   const iChartData = useMemo(() => {
     return overview.batches.map((b) => {
       const val = b[metric];
       const nelson = overview.nelsonFlags[b.batchCode];
+      const isNelson = metric === 'finalTiterGL' && Boolean(nelson);
       return {
         batchId: b.batchId,
         batchCode: b.batchCode,
         controlStrategy: b.controlStrategy,
         value: val,
-        recipeVal: b.batchId <= 30 ? val : null,
-        operatorVal: b.batchId >= 31 && b.batchId <= 60 ? val : null,
-        ramanVal: b.batchId >= 61 && b.batchId <= 90 ? val : null,
-        faultVal: b.batchId >= 91 ? val : null,
+        recipeVal: b.batchId <= 30 && (!highlightNelson || !isNelson) ? val : null,
+        operatorVal: b.batchId >= 31 && b.batchId <= 60 && (!highlightNelson || !isNelson) ? val : null,
+        ramanVal: b.batchId >= 61 && b.batchId <= 90 && (!highlightNelson || !isNelson) ? val : null,
+        faultVal: b.batchId >= 91 && (!highlightNelson || !isNelson) ? val : null,
+        nelsonVal: highlightNelson && isNelson ? val : null,
         nelson: metric === 'finalTiterGL' ? nelson : undefined,
       };
     });
-  }, [overview.batches, overview.nelsonFlags, metric]);
+  }, [overview.batches, overview.nelsonFlags, metric, highlightNelson]);
 
-  // Penicillin Titer distribution histogram across control regimes
   const histogramData = useMemo(() => {
     const bins = [
       { label: '0–10', min: 0, max: 10 },
@@ -131,7 +138,7 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
         (b) => b.finalTiterGL >= bin.min && b.finalTiterGL < bin.max
       );
       return {
-        range: `${bin.label} g/L`,
+        range: `${bin.label}`,
         Recipe: inBin.filter((b) => b.batchId <= 30).length,
         Operator: inBin.filter((b) => b.batchId >= 31 && b.batchId <= 60).length,
         RamanPAT: inBin.filter((b) => b.batchId >= 61 && b.batchId <= 90).length,
@@ -159,8 +166,8 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
       title: 'Raman PAT / APC (Golden)',
       span: 'B061 – B090',
       data: ramanRegime,
-      accent: 'border-teal-300 bg-teal-50/40',
-      dot: 'bg-teal-600',
+      accent: 'border-teal-300 bg-teal-50/30',
+      dot: 'bg-teal-700',
     },
     {
       title: 'Fault / Deviation Runs',
@@ -171,48 +178,54 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
     },
   ];
 
+  const selectedSingleRegime =
+    tableMode === 'operator'
+      ? { label: 'Operator-Controlled (B031–B060)', data: opRegime }
+      : tableMode === 'recipe'
+      ? { label: 'Recipe-Driven (B001–B030)', data: recipeRegime }
+      : { label: 'Raman PAT Golden (B061–B090)', data: ramanRegime };
+
   return (
-    <div className="space-y-5">
-      {/* Executive Raman PAT / Stage 3 CPV Value Banner */}
-      <div className="rounded-2xl border border-teal-200 bg-gradient-to-r from-teal-900 via-slate-900 to-indigo-950 p-5 text-white shadow-sm">
+    <div className="space-y-4">
+      {/* Executive Stage 3 CPV Summary Banner */}
+      <div className="rounded-xl border border-slate-800 bg-slate-900 p-5 text-white shadow-sm">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-teal-500/20 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-teal-200 ring-1 ring-teal-400/30">
-              <Award className="h-3.5 w-3.5" /> FDA Stage 3 CPV · APQR Process Capability Insight
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-teal-500/20 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-teal-300">
+              <Award className="h-3.5 w-3.5" /> FDA Stage 3 CPV · APQR Executive Summary
             </div>
-            <h2 className="mt-2 text-lg font-bold tracking-tight">
+            <h2 className="mt-2 text-base font-bold tracking-tight sm:text-lg">
               Raman PAT / Advanced Process Control eliminates sub-spec titer failures
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-slate-300">
-              Across the 100-batch industrial fermentation campaign, closed-loop Raman PAT control (B061–B090)
-              boosts mean final titer by <strong className="text-teal-300">+{titerGainPct}%</strong> over manual
-              operator control, cuts batch-to-batch standard deviation by{' '}
-              <strong className="text-teal-300">{sdReductionPct}%</strong>, and achieves{' '}
-              <strong className="text-emerald-300">100.0% in-spec lot release</strong> (LSL = 20.0 g/L).
+              Closed-loop Raman PAT control (B061–B090) boosts mean harvest titer by{' '}
+              <strong className="text-white">+{titerGainPct}%</strong> over manual operator control,
+              cuts standard deviation by <strong className="text-white">{sdReductionPct}%</strong>, and
+              achieves <strong className="text-teal-300">100.0% in-spec lot release</strong> (LSL = 20.0 g/L).
             </p>
           </div>
-          <div className="grid grid-cols-3 gap-3 text-center">
-            <div className="rounded-xl bg-white/10 px-4 py-3 backdrop-blur-sm">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-teal-200">
-                Raman PAT Mean
+          <div className="grid grid-cols-3 gap-2.5 text-center">
+            <div className="rounded-lg bg-white/10 px-3.5 py-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-300">
+                Raman Mean
               </div>
-              <div className="mt-1 font-mono text-xl font-bold tabular-nums">
+              <div className="mt-0.5 font-mono text-lg font-bold tabular-nums">
                 {ramanRegime.titer.mean.toFixed(1)} <span className="text-xs font-normal">g/L</span>
               </div>
             </div>
-            <div className="rounded-xl bg-white/10 px-4 py-3 backdrop-blur-sm">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-teal-200">
+            <div className="rounded-lg bg-white/10 px-3.5 py-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-300">
                 Raman Ppk
               </div>
-              <div className="mt-1 font-mono text-xl font-bold text-emerald-300 tabular-nums">
+              <div className="mt-0.5 font-mono text-lg font-bold text-teal-300 tabular-nums">
                 {ramanRegime.titer.ppk?.toFixed(2)}
               </div>
             </div>
-            <div className="rounded-xl bg-white/10 px-4 py-3 backdrop-blur-sm">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-teal-200">
-                In-Spec Rate
+            <div className="rounded-lg bg-white/10 px-3.5 py-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-300">
+                In-Spec
               </div>
-              <div className="mt-1 font-mono text-xl font-bold text-emerald-300 tabular-nums">
+              <div className="mt-0.5 font-mono text-lg font-bold text-teal-300 tabular-nums">
                 {ramanRegime.titer.inSpecPct.toFixed(0)}%
               </div>
             </div>
@@ -226,10 +239,10 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
           const t = card.data.titer;
           const badge = capBadge(t.ppk);
           return (
-            <div key={card.title} className={`rounded-2xl border bg-white p-4 shadow-sm ${card.accent}`}>
+            <div key={card.title} className={`rounded-xl border bg-white p-4 shadow-sm ${card.accent}`}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className={`h-2.5 w-2.5 rounded-full ${card.dot}`} />
+                  <span className={`h-2 w-2 rounded-full ${card.dot}`} />
                   <span className="text-xs font-bold text-slate-900">{card.title}</span>
                 </div>
                 <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}>
@@ -239,13 +252,11 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
               <div className="mt-0.5 font-mono text-[11px] text-slate-500">
                 {card.span} (n={card.data.count})
               </div>
-              <div className="mt-3 flex items-baseline justify-between">
-                <div>
-                  <span className="font-mono text-2xl font-bold text-slate-900 tabular-nums">
-                    {t.mean.toFixed(2)}
-                  </span>
-                  <span className="ml-1 text-xs text-slate-500">± {t.std.toFixed(2)} g/L</span>
-                </div>
+              <div className="mt-2.5 flex items-baseline">
+                <span className="font-mono text-2xl font-bold text-slate-900 tabular-nums">
+                  {t.mean.toFixed(2)}
+                </span>
+                <span className="ml-1 text-xs text-slate-500">± {t.std.toFixed(2)} g/L</span>
               </div>
               <div className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-200/70 pt-2.5 text-center font-mono text-xs tabular-nums">
                 <div>
@@ -267,14 +278,14 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
       </div>
 
       {/* Campaign-Wide 100-Batch I-Chart */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 lg:flex-row lg:items-center lg:justify-between">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-col gap-3 border-b border-slate-100 pb-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h3 className="text-sm font-bold text-slate-900">
-              Campaign Stage 3 CPV I-Chart (All 100 Batches · B001–B100)
+              Campaign Stage 3 CPV I-Chart (B001–B100)
             </h3>
             <p className="mt-0.5 text-xs text-slate-500">
-              Control limits calibrated to Raman PAT Golden Reference ({ramanStats.mean.toFixed(2)} ± 3σ). Click any point to open batch telemetry.
+              Click any batch point to open its Golden Batch trajectory.
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -282,7 +293,7 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
               <button
                 key={k}
                 onClick={() => setMetric(k)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                   metric === k
                     ? 'bg-slate-900 text-white shadow-sm'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -294,7 +305,7 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
           </div>
         </div>
 
-        <div className="mt-4 h-[320px] w-full">
+        <div className="mt-3 h-[300px] w-full">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={iChartData} margin={{ top: 12, right: 18, left: 4, bottom: 8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
@@ -329,21 +340,21 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
                   );
                 }}
               />
-              {/* Shaded regime background zones */}
-              <ReferenceArea x1={61} x2={90} fill="#14b8a6" fillOpacity={0.06} />
-              <ReferenceArea x1={91} x2={100} fill="#f43f5e" fillOpacity={0.07} />
+
+              <ReferenceArea x1={61} x2={90} fill="#0f766e" fillOpacity={0.05} />
+              <ReferenceArea x1={91} x2={100} fill="#e11d48" fillOpacity={0.06} />
 
               <ReferenceLine
                 y={cfg.lsl}
                 stroke="#e11d48"
-                strokeWidth={1.5}
+                strokeWidth={1.4}
                 strokeDasharray="5 3"
                 label={{ value: `LSL ${cfg.lsl}`, position: 'insideTopRight', fontSize: 10, fill: '#be123c' }}
               />
               <ReferenceLine
                 y={cfg.usl}
                 stroke="#e11d48"
-                strokeWidth={1.2}
+                strokeWidth={1.1}
                 strokeDasharray="5 3"
                 label={{ value: `USL ${cfg.usl}`, position: 'insideBottomRight', fontSize: 10, fill: '#be123c' }}
               />
@@ -351,21 +362,26 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
                 y={ramanStats.mean}
                 stroke="#0f766e"
                 strokeDasharray="3 3"
-                label={{ value: `Golden μ=${ramanStats.mean.toFixed(1)}`, position: 'insideBottomRight', fontSize: 10, fill: '#0f766e' }}
+                label={{
+                  value: `Golden μ=${ramanStats.mean.toFixed(1)}`,
+                  position: 'insideBottomRight',
+                  fontSize: 10,
+                  fill: '#0f766e',
+                }}
               />
 
               <Line
                 type="monotone"
                 dataKey="value"
                 stroke="#cbd5e1"
-                strokeWidth={1.2}
+                strokeWidth={1.1}
                 dot={false}
                 isAnimationActive={false}
               />
               <Scatter
                 dataKey="recipeVal"
                 name="Recipe-Driven"
-                fill="#64748b"
+                fill={highlightNelson ? '#cbd5e1' : '#64748b'}
                 onClick={(d) => d?.batchCode && onInspectBatch(d.batchCode)}
                 cursor="pointer"
                 isAnimationActive={false}
@@ -373,7 +389,7 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
               <Scatter
                 dataKey="operatorVal"
                 name="Operator-Controlled"
-                fill="#f59e0b"
+                fill={highlightNelson ? '#cbd5e1' : '#d97706'}
                 onClick={(d) => d?.batchCode && onInspectBatch(d.batchCode)}
                 cursor="pointer"
                 isAnimationActive={false}
@@ -381,7 +397,7 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
               <Scatter
                 dataKey="ramanVal"
                 name="Raman PAT / APC"
-                fill="#0d9488"
+                fill={highlightNelson ? '#cbd5e1' : '#0f766e'}
                 onClick={(d) => d?.batchCode && onInspectBatch(d.batchCode)}
                 cursor="pointer"
                 isAnimationActive={false}
@@ -389,11 +405,21 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
               <Scatter
                 dataKey="faultVal"
                 name="Fault / Deviation"
-                fill="#e11d48"
+                fill={highlightNelson ? '#cbd5e1' : '#e11d48'}
                 onClick={(d) => d?.batchCode && onInspectBatch(d.batchCode)}
                 cursor="pointer"
                 isAnimationActive={false}
               />
+              {highlightNelson && (
+                <Scatter
+                  dataKey="nelsonVal"
+                  name="Nelson Rule Violation"
+                  fill="#e11d48"
+                  onClick={(d) => d?.batchCode && onInspectBatch(d.batchCode)}
+                  cursor="pointer"
+                  isAnimationActive={false}
+                />
+              )}
             </ComposedChart>
           </ResponsiveContainer>
         </div>
@@ -404,113 +430,207 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
               <span className="h-2.5 w-2.5 rounded-full bg-slate-500" /> Recipe (B001–B030)
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-amber-500" /> Operator (B031–B060)
+              <span className="h-2.5 w-2.5 rounded-full bg-amber-600" /> Operator (B031–B060)
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-teal-600" /> Raman PAT / APC (B061–B090)
+              <span className="h-2.5 w-2.5 rounded-full bg-teal-700" /> Raman PAT (B061–B090)
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-rose-600" /> Fault Runs (B091–B100)
             </span>
           </div>
-          <span className="inline-flex items-center gap-1 font-medium text-amber-700">
-            <AlertCircle className="h-3.5 w-3.5" />
-            {Object.keys(overview.nelsonFlags).length} batches triggered Western Electric / Nelson run rules
-          </span>
+
+          {metric === 'finalTiterGL' && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setHighlightNelson((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                  highlightNelson
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100'
+                }`}
+              >
+                <AlertCircle className="h-3.5 w-3.5" />
+                {highlightNelson
+                  ? `Showing ${nelsonCount} Nelson Violations (Reset)`
+                  : `Highlight ${nelsonCount} Nelson Run-Rule Flags`}
+              </button>
+              <InfoTooltip
+                title="Western Electric / Nelson Run Rules"
+                body="Flags non-random statistical patterns (beyond ±3σ, 2 of 3 beyond ±2σ, or 7 consecutive runs on one side of the Golden Batch mean)."
+                align="right"
+              />
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Bottom Split: Titer Distribution Histogram + Full Stage 3 CPV Capability Matrix */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm xl:col-span-5">
+      {/* Bottom Split: Titer Histogram + Multi-Regime APQR Capability Table */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm xl:col-span-4">
           <div className="mb-3 flex items-center justify-between">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Penicillin Titer Distribution by Control Strategy
-              </h3>
-              <p className="text-xs text-slate-500">Notice Raman PAT clustering tightly at 25–35 g/L</p>
+              <h3 className="text-sm font-bold text-slate-900">Titer Distribution (g/L)</h3>
+              <p className="text-xs text-slate-500">Raman PAT clusters tightly at 25–35 g/L</p>
             </div>
-            <TrendingUp className="h-4 w-4 text-teal-600" />
+            <TrendingUp className="h-4 w-4 text-teal-700" />
           </div>
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={histogramData} margin={{ top: 8, right: 10, left: -12, bottom: 4 }}>
+              <BarChart data={histogramData} margin={{ top: 8, right: 8, left: -16, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                 <XAxis dataKey="range" tick={{ fontSize: 10, fill: '#64748b' }} />
                 <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
                 <Tooltip />
-                <Bar dataKey="Recipe" stackId="a" fill="#64748b" radius={[0, 0, 0, 0]} />
-                <Bar dataKey="Operator" stackId="a" fill="#f59e0b" />
-                <Bar dataKey="RamanPAT" name="Raman PAT" stackId="a" fill="#0d9488" />
+                <Bar dataKey="Recipe" stackId="a" fill="#64748b" />
+                <Bar dataKey="Operator" stackId="a" fill="#d97706" />
+                <Bar dataKey="RamanPAT" name="Raman PAT" stackId="a" fill="#0f766e" />
                 <Bar dataKey="Fault" stackId="a" fill="#e11d48" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm xl:col-span-7">
-          <div className="mb-3 flex items-center justify-between">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm xl:col-span-8">
+          <div className="mb-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Stage 3 CPV Capability Summary Table (Raman PAT Golden Cohort)
+              <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                Stage 3 CPV Capability Matrix (APQR)
+                <InfoTooltip
+                  title="Cp/Cpk vs. Pp/Ppk"
+                  body="Cpk measures short-term within-subgroup capability (moving range σ); Ppk measures overall long-term campaign performance against LSL/USL. Values ≥ 1.00 indicate a capable process."
+                />
               </h3>
               <p className="text-xs text-slate-500">
-                Short-term (Cp/Cpk) and long-term (Pp/Ppk) indices across primary CQAs &amp; CPPs
+                Compare process capability across control strategies or drill into a single cohort
               </p>
             </div>
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-              <CheckCircle2 className="h-3.5 w-3.5" /> APQR Ready
-            </span>
+
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
+              {(
+                [
+                  { id: 'compare', label: 'Side-by-Side' },
+                  { id: 'raman', label: 'Raman PAT' },
+                  { id: 'operator', label: 'Operator' },
+                  { id: 'recipe', label: 'Recipe' },
+                ] as { id: TableMode; label: string }[]
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setTableMode(t.id)}
+                  className={`rounded-md px-2.5 py-1 transition ${
+                    tableMode === t.id
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full text-left text-xs tabular-nums">
-              <thead className="bg-slate-50 text-[11px] font-semibold uppercase text-slate-500">
-                <tr>
-                  <th className="px-3 py-2.5">Parameter</th>
-                  <th className="px-3 py-2.5 text-right">Spec (LSL–USL)</th>
-                  <th className="px-3 py-2.5 text-right">Mean ± SD</th>
-                  <th className="px-3 py-2.5 text-right">Cp</th>
-                  <th className="px-3 py-2.5 text-right">Cpk</th>
-                  <th className="px-3 py-2.5 text-right">Ppk</th>
-                  <th className="px-3 py-2.5 text-right">In-Spec</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {(Object.keys(METRIC_CONFIG) as CpvMetricKey[]).map((k) => {
-                  const mCfg = METRIC_CONFIG[k];
-                  const stats = ramanRegime[mCfg.regimeField];
-                  const badge = capBadge(stats.ppk);
-                  return (
-                    <tr key={k} className="hover:bg-slate-50">
-                      <td className="px-3 py-2.5 font-semibold text-slate-900">
-                        {mCfg.label}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono text-slate-600">
-                        {mCfg.lsl}–{mCfg.usl} {mCfg.unit}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono text-slate-900">
-                        {stats.mean.toFixed(2)} ± {stats.std.toFixed(2)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono text-slate-700">
-                        {stats.cp?.toFixed(2) ?? '—'}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-900">
-                        {stats.cpk?.toFixed(2) ?? '—'}
-                      </td>
-                      <td className="px-3 py-2.5 text-right">
-                        <span className={`inline-block rounded-md px-1.5 py-0.5 font-mono font-bold ${badge.cls}`}>
-                          {stats.ppk?.toFixed(2) ?? '—'}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono font-semibold text-emerald-700">
-                        {stats.inSpecPct.toFixed(1)}%
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="overflow-x-auto rounded-lg border border-slate-200">
+            {tableMode === 'compare' ? (
+              <table className="w-full text-left text-xs tabular-nums">
+                <thead className="bg-slate-50 text-[10px] font-bold uppercase text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2.5">Parameter (Spec)</th>
+                    <th className="px-3 py-2.5 text-right">Recipe Ppk / In-Spec</th>
+                    <th className="px-3 py-2.5 text-right">Operator Ppk / In-Spec</th>
+                    <th className="px-3 py-2.5 text-right text-teal-800">Raman PAT Ppk / In-Spec</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(Object.keys(METRIC_CONFIG) as CpvMetricKey[]).map((k) => {
+                    const mCfg = METRIC_CONFIG[k];
+                    const rec = recipeRegime[mCfg.regimeField];
+                    const opr = opRegime[mCfg.regimeField];
+                    const ram = ramanRegime[mCfg.regimeField];
+                    const ramBadge = capBadge(ram.ppk);
+                    return (
+                      <tr key={k} className="hover:bg-slate-50">
+                        <td className="px-3 py-2.5">
+                          <div className="font-semibold text-slate-900">{mCfg.label}</div>
+                          <div className="font-mono text-[10px] text-slate-400">
+                            {mCfg.lsl}–{mCfg.usl} {mCfg.unit}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-slate-600">
+                          <span className="font-semibold">{rec.ppk?.toFixed(2) ?? '—'}</span>
+                          <span className="ml-1.5 text-[11px] text-slate-400">
+                            ({rec.inSpecPct.toFixed(0)}%)
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-slate-600">
+                          <span className="font-semibold">{opr.ppk?.toFixed(2) ?? '—'}</span>
+                          <span className="ml-1.5 text-[11px] text-slate-400">
+                            ({opr.inSpecPct.toFixed(0)}%)
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono">
+                          <span className={`inline-block rounded px-1.5 py-0.5 font-bold ${ramBadge.cls}`}>
+                            {ram.ppk?.toFixed(2) ?? '—'}
+                          </span>
+                          <span className="ml-1.5 text-[11px] font-semibold text-teal-800">
+                            ({ram.inSpecPct.toFixed(0)}%)
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : (
+              <table className="w-full text-left text-xs tabular-nums">
+                <thead className="bg-slate-50 text-[10px] font-bold uppercase text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2.5">{selectedSingleRegime.label}</th>
+                    <th className="px-3 py-2.5 text-right">Spec</th>
+                    <th className="px-3 py-2.5 text-right">Mean ± SD</th>
+                    <th className="px-3 py-2.5 text-right">Cp</th>
+                    <th className="px-3 py-2.5 text-right">Cpk</th>
+                    <th className="px-3 py-2.5 text-right">Ppk</th>
+                    <th className="px-3 py-2.5 text-right">In-Spec</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(Object.keys(METRIC_CONFIG) as CpvMetricKey[]).map((k) => {
+                    const mCfg = METRIC_CONFIG[k];
+                    const stats = selectedSingleRegime.data[mCfg.regimeField];
+                    const badge = capBadge(stats.ppk);
+                    return (
+                      <tr key={k} className="hover:bg-slate-50">
+                        <td className="px-3 py-2.5 font-semibold text-slate-900">{mCfg.label}</td>
+                        <td className="px-3 py-2.5 text-right font-mono text-slate-500">
+                          {mCfg.lsl}–{mCfg.usl}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-slate-900">
+                          {stats.mean.toFixed(2)} ± {stats.std.toFixed(2)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-slate-600">
+                          {stats.cp?.toFixed(2) ?? '—'}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-900">
+                          {stats.cpk?.toFixed(2) ?? '—'}
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <span className={`inline-block rounded px-1.5 py-0.5 font-mono font-bold ${badge.cls}`}>
+                            {stats.ppk?.toFixed(2) ?? '—'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono font-semibold text-slate-800">
+                          {stats.inSpecPct.toFixed(1)}%
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+          <div className="mt-2 flex items-center justify-end gap-1.5 text-[11px] font-medium text-teal-800">
+            <CheckCircle2 className="h-3.5 w-3.5" /> APQR Stage 3 Verification Ready
           </div>
         </div>
       </div>

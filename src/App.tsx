@@ -4,21 +4,38 @@ import {
   BarChart3,
   BookOpen,
   ClipboardList,
+  Download,
+  FileText,
   FlaskConical,
+  LayoutDashboard,
   Menu,
   ShieldAlert,
   X,
 } from 'lucide-react';
 import type { BatchDetailPayload, GoldenEnvelopePayload, OverviewPayload } from './types';
+import { CampaignOverviewView } from './components/CampaignOverviewView';
 import { GoldenBatchView } from './components/GoldenBatchView';
 import { MultivariateSpcView } from './components/MultivariateSpcView';
 import { CpvCapabilityView } from './components/CpvCapabilityView';
 import { BatchRegistryView } from './components/BatchRegistryView';
 import { MethodologyModal } from './components/MethodologyModal';
+import { BatchPicker } from './components/BatchPicker';
+import { exportBatchCsv, printDeviationReport } from './utils/export';
 
-type TabId = 'golden' | 'mspc' | 'cpv' | 'registry';
+type TabId = 'overview' | 'golden' | 'mspc' | 'cpv' | 'registry';
 
-const NAV_ITEMS: { id: TabId; label: string; subtitle: string; icon: React.ComponentType<{ className?: string }> }[] = [
+const NAV_ITEMS: {
+  id: TabId;
+  label: string;
+  subtitle: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  {
+    id: 'overview',
+    label: 'Campaign Overview',
+    subtitle: 'Morning Huddle & Triage',
+    icon: LayoutDashboard,
+  },
   {
     id: 'golden',
     label: 'Golden Batch Monitor',
@@ -46,13 +63,16 @@ const NAV_ITEMS: { id: TabId; label: string; subtitle: string; icon: React.Compo
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabId>('golden');
+  const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [envelope, setEnvelope] = useState<GoldenEnvelopePayload | null>(null);
   const [selectedCode, setSelectedCode] = useState<string>('B092');
   const [compareCode, setCompareCode] = useState<string>('B075');
+  const [selectedVar, setSelectedVar] = useState<string>('penicillin');
+  const [jumpToOnsetToken, setJumpToOnsetToken] = useState<number>(0);
   const [activeBatch, setActiveBatch] = useState<BatchDetailPayload | null>(null);
   const [compareBatch, setCompareBatch] = useState<BatchDetailPayload | null>(null);
+  const [isLoadingBatch, setIsLoadingBatch] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [methodologyOpen, setMethodologyOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -77,7 +97,6 @@ export default function App() {
     return null;
   }, []);
 
-  // Load overview & Golden envelopes on startup
   useEffect(() => {
     let cancelled = false;
     async function init() {
@@ -106,21 +125,23 @@ export default function App() {
     };
   }, []);
 
-  // Load selected batch
   useEffect(() => {
     let cancelled = false;
+    setIsLoadingBatch(true);
     fetchBatch(selectedCode).then((data) => {
-      if (!cancelled && data) setActiveBatch(data);
+      if (!cancelled) {
+        if (data) setActiveBatch(data);
+        setIsLoadingBatch(false);
+      }
     });
     return () => {
       cancelled = true;
     };
   }, [selectedCode, fetchBatch]);
 
-  // Load optional comparison batch
   useEffect(() => {
     let cancelled = false;
-    if (!compareCode) {
+    if (!compareCode || compareCode === selectedCode) {
       setCompareBatch(null);
       return;
     }
@@ -130,12 +151,34 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [compareCode, fetchBatch]);
+  }, [compareCode, selectedCode, fetchBatch]);
 
-  const handleInspectBatch = (code: string) => {
+  const handleSelectBatch = (code: string) => {
     setSelectedCode(code);
+    if (code === compareCode) {
+      setCompareCode('');
+    }
+  };
+
+  const handleInvestigateBatch = (
+    code: string,
+    opts?: { variable?: string; jumpToOnset?: boolean }
+  ) => {
+    handleSelectBatch(code);
+    if (opts?.variable) {
+      setSelectedVar(opts.variable);
+    }
+    if (opts?.jumpToOnset) {
+      setJumpToOnsetToken((t) => t + 1);
+    }
     setActiveTab('golden');
     setMobileNavOpen(false);
+  };
+
+  const handleInvestigateVariable = (variableKey: string) => {
+    setSelectedVar(variableKey);
+    setJumpToOnsetToken((t) => t + 1);
+    setActiveTab('golden');
   };
 
   if (error) {
@@ -152,7 +195,7 @@ export default function App() {
   if (!overview || !envelope) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-50">
-        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-600 text-white shadow-md">
+        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-700 text-white shadow-md">
           <FlaskConical className="h-6 w-6 animate-pulse" />
         </div>
         <div className="text-sm font-semibold text-slate-800">Initializing Batch Vision…</div>
@@ -163,24 +206,25 @@ export default function App() {
 
   const devCount = overview.batches.filter((b) => b.status === 'Deviation').length;
   const ramanInSpec = overview.cpvByRegime['Raman PAT / APC (B061-B090)']?.titer.inSpecPct ?? 100;
+  const isBatchContextTab = activeTab === 'golden' || activeTab === 'mspc';
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900">
       {/* Desktop Left Sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
-        <div className="flex items-center gap-3 border-b border-slate-200 px-5 py-4">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-teal-600 to-indigo-700 text-white shadow-sm">
-            <FlaskConical className="h-5 w-5" />
+      <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
+        <div className="flex items-center gap-2.5 border-b border-slate-200 px-4 py-3.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-teal-400 shadow-sm">
+            <FlaskConical className="h-4 w-4" />
           </div>
           <div>
             <div className="text-sm font-bold tracking-tight text-slate-900">Batch Vision</div>
-            <div className="text-[11px] font-medium text-slate-500">Bioprocess Verification</div>
+            <div className="text-[10px] font-medium text-slate-500">Bioprocess CPV Workbench</div>
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1 p-3">
-          <div className="px-2.5 pb-1 pt-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            MSAT &amp; Quality Workbench
+        <nav className="flex-1 space-y-1 p-2.5">
+          <div className="px-2.5 pb-1 pt-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            MSAT &amp; Quality
           </div>
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -189,50 +233,52 @@ export default function App() {
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${
+                className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
                   active
-                    ? 'bg-teal-50 text-teal-900 ring-1 ring-teal-200'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    ? 'bg-slate-900 text-white shadow-sm'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-teal-700' : 'text-slate-400'}`} />
+                <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-teal-400' : 'text-slate-400'}`} />
                 <div className="min-w-0">
                   <div className="truncate text-xs font-semibold">{item.label}</div>
-                  <div className="truncate text-[10px] text-slate-500">{item.subtitle}</div>
+                  <div className={`truncate text-[10px] ${active ? 'text-slate-300' : 'text-slate-400'}`}>
+                    {item.subtitle}
+                  </div>
                 </div>
               </button>
             );
           })}
         </nav>
 
-        {/* Plant Campaign Summary Card in Sidebar */}
-        <div className="m-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+        {/* Plant Campaign Summary & Single Data Lineage Control */}
+        <div className="m-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Upstream Suite · 100 m³
+              Upstream · 100 m³
             </span>
-            <span className="inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+            <span className="inline-flex h-2 w-2 rounded-full bg-teal-600" />
           </div>
-          <div className="mt-1.5 font-semibold text-slate-900">P. chrysogenum Fed-Batch</div>
+          <div className="mt-1 font-semibold text-slate-900">P. chrysogenum Fed-Batch</div>
           <div className="mt-2 space-y-1 text-[11px] text-slate-600 tabular-nums">
             <div className="flex justify-between">
-              <span>Campaign Batches</span>
+              <span>Campaign Lots</span>
               <strong className="font-mono text-slate-900">{overview.dataset.totalBatches}</strong>
             </div>
             <div className="flex justify-between">
-              <span>Raman PAT In-Spec</span>
-              <strong className="font-mono text-emerald-700">{ramanInSpec.toFixed(0)}%</strong>
+              <span>Raman PAT RFT</span>
+              <strong className="font-mono text-teal-700">{ramanInSpec.toFixed(0)}%</strong>
             </div>
             <div className="flex justify-between">
-              <span>Active Deviations</span>
+              <span>QA Deviations</span>
               <strong className="font-mono text-rose-600">{devCount}</strong>
             </div>
           </div>
           <button
             onClick={() => setMethodologyOpen(true)}
-            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:border-teal-300 hover:text-teal-800"
+            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:border-slate-300 hover:text-slate-900"
           >
-            <BookOpen className="h-3.5 w-3.5" /> Data Lineage &amp; DOI
+            <BookOpen className="h-3.5 w-3.5 text-teal-700" /> Data Lineage &amp; DOI
           </button>
         </div>
       </aside>
@@ -261,8 +307,8 @@ export default function App() {
                       setActiveTab(item.id);
                       setMobileNavOpen(false);
                     }}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${
-                      active ? 'bg-teal-50 text-teal-900 font-semibold' : 'text-slate-600'
+                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left ${
+                      active ? 'bg-slate-900 text-white font-semibold' : 'text-slate-600'
                     }`}
                   >
                     <Icon className="h-4 w-4" />
@@ -277,8 +323,8 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top Command Header */}
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur-md sm:px-6">
+        {/* Global Command Header (Deduplicated: Batch Picker & Exports Here) */}
+        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-md sm:px-6">
           <div className="flex items-center gap-3">
             <button
               onClick={() => setMobileNavOpen(true)}
@@ -291,28 +337,62 @@ export default function App() {
               <h1 className="text-sm font-bold text-slate-900 sm:text-base">
                 {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
               </h1>
-              <p className="hidden text-xs text-slate-500 sm:block">
-                IndPenSim V3.1 · 100,000 L Industrial Bioreactor Campaign ·{' '}
+              <p className="hidden text-[11px] text-slate-500 sm:block">
+                IndPenSim V3.1 · 100,000 L Fermentation Suite ·{' '}
                 {overview.dataset.totalRawSamples.toLocaleString()} Sensor Records
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <span className="hidden rounded-full bg-slate-100 px-3 py-1 font-mono text-[11px] font-medium text-slate-600 md:inline-block">
-              DOI: {overview.dataset.doi}
-            </span>
-            <button
-              onClick={() => setMethodologyOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-            >
-              <BookOpen className="h-3.5 w-3.5 text-teal-600" />
-              <span className="hidden sm:inline">Methodology</span>
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isBatchContextTab ? (
+              <>
+                <BatchPicker
+                  batches={overview.batches}
+                  selectedCode={selectedCode}
+                  onSelect={handleSelectBatch}
+                  label="Batch"
+                />
+                {activeBatch && (
+                  <>
+                    <button
+                      onClick={() => exportBatchCsv(activeBatch, overview.dataset.doi)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">CSV</span>
+                    </button>
+                    <button
+                      onClick={() => printDeviationReport(activeBatch, overview)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-700"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Deviation Brief</span>
+                    </button>
+                  </>
+                )}
+              </>
+            ) : (
+              <BatchPicker
+                batches={overview.batches}
+                selectedCode={selectedCode}
+                onSelect={(code) => handleInvestigateBatch(code)}
+                label="Quick Inspect"
+              />
+            )}
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6">
+        <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-5">
+          {activeTab === 'overview' && (
+            <CampaignOverviewView
+              overview={overview}
+              onInvestigateBatch={handleInvestigateBatch}
+              onOpenCpv={() => setActiveTab('cpv')}
+              onOpenRegistry={() => setActiveTab('registry')}
+            />
+          )}
+
           {activeTab === 'golden' && (
             <GoldenBatchView
               overview={overview}
@@ -321,7 +401,10 @@ export default function App() {
               compareBatch={compareBatch}
               selectedCode={selectedCode}
               compareCode={compareCode}
-              onSelectBatch={setSelectedCode}
+              selectedVar={selectedVar}
+              isLoadingBatch={isLoadingBatch}
+              jumpToOnsetToken={jumpToOnsetToken}
+              onSelectVar={setSelectedVar}
               onSelectCompare={setCompareCode}
               onJumpToMspc={() => setActiveTab('mspc')}
             />
@@ -332,19 +415,22 @@ export default function App() {
               overview={overview}
               activeBatch={activeBatch}
               selectedCode={selectedCode}
-              onSelectBatch={setSelectedCode}
-              onOpenMonitor={() => setActiveTab('golden')}
+              onSelectBatch={handleSelectBatch}
+              onInvestigateVariable={handleInvestigateVariable}
             />
           )}
 
           {activeTab === 'cpv' && (
-            <CpvCapabilityView overview={overview} onInspectBatch={handleInspectBatch} />
+            <CpvCapabilityView
+              overview={overview}
+              onInspectBatch={(code) => handleInvestigateBatch(code)}
+            />
           )}
 
           {activeTab === 'registry' && (
             <BatchRegistryView
               overview={overview}
-              onInspectBatch={handleInspectBatch}
+              onInspectBatch={(code) => handleInvestigateBatch(code)}
               onFetchBatch={fetchBatch}
             />
           )}

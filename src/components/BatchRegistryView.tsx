@@ -19,7 +19,7 @@ interface Props {
   onFetchBatch: (code: string) => Promise<BatchDetailPayload | null>;
 }
 
-type SortKey = 'batchId' | 'finalTiterGL' | 'totalPenicillinKg' | 'maxT2' | 'maxSpe' | 'durationH';
+type SortKey = 'batchId' | 'finalTiterGL' | 'totalPenicillinKg' | 'maxT2' | 'durationH';
 
 export const BatchRegistryView: React.FC<Props> = ({
   overview,
@@ -71,30 +71,30 @@ export const BatchRegistryView: React.FC<Props> = ({
     if (status === 'Deviation')
       return 'bg-rose-50 text-rose-700 ring-1 ring-rose-200';
     if (status === 'Alert')
-      return 'bg-amber-50 text-amber-700 ring-1 ring-amber-200';
-    return 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200';
+      return 'bg-amber-50 text-amber-800 ring-1 ring-amber-200';
+    return 'bg-teal-50 text-teal-800 ring-1 ring-teal-200';
   };
 
   return (
     <div className="space-y-4">
       {/* Filter & Bulk Export Bar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2.5">
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search batch ID, fault mode, or CPP…"
-              className="w-64 rounded-lg border border-slate-300 bg-white py-1.5 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+              className="w-60 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
             />
           </div>
 
           <select
             value={regimeFilter}
             onChange={(e) => setRegimeFilter(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="ALL">All Control Regimes (100)</option>
             {(['Recipe-Driven', 'Operator-Controlled', 'Raman PAT / APC', 'Fault / Deviation'] as ControlStrategy[]).map(
@@ -109,7 +109,7 @@ export const BatchRegistryView: React.FC<Props> = ({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:outline-none"
           >
             <option value="ALL">All QA Dispositions</option>
             <option value="In-Control">In-Control</option>
@@ -120,114 +120,113 @@ export const BatchRegistryView: React.FC<Props> = ({
 
         <div className="flex items-center gap-2.5">
           <span className="font-mono text-xs text-slate-500">
-            Showing <strong className="text-slate-900">{filtered.length}</strong> / 100 batches
+            <strong className="text-slate-900">{filtered.length}</strong> / 100 batches
           </span>
           <button
             onClick={() => exportCampaignCsv(filtered, overview.dataset.doi)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
           >
-            <Download className="h-3.5 w-3.5" /> Export Campaign CSV
+            <Download className="h-3.5 w-3.5" /> Export CSV
           </button>
         </div>
       </div>
 
-      {/* High-Density Campaign Table */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      {/* Compact 8-Column Table (Fits 1280px Cleanly Without Horizontal Scroll) */}
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs tabular-nums">
-            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
               <tr>
-                <th className="px-4 py-3">
+                <th className="px-3.5 py-2.5">
                   <button onClick={() => toggleSort('batchId')} className="inline-flex items-center gap-1 hover:text-slate-900">
                     Batch <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
-                <th className="px-3 py-3">Control Strategy</th>
-                <th className="px-3 py-3">QA Disposition</th>
-                <th className="px-3 py-3 text-right">
+                <th className="px-2.5 py-2.5">Regime</th>
+                <th className="px-2.5 py-2.5">Disposition</th>
+                <th className="px-2.5 py-2.5 text-right">
                   <button onClick={() => toggleSort('finalTiterGL')} className="inline-flex items-center gap-1 hover:text-slate-900">
-                    Final Titer <ArrowUpDown className="h-3 w-3" />
+                    Titer <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
-                <th className="px-3 py-3 text-right">
+                <th className="px-2.5 py-2.5 text-right">
                   <button onClick={() => toggleSort('totalPenicillinKg')} className="inline-flex items-center gap-1 hover:text-slate-900">
-                    Yield (kg) <ArrowUpDown className="h-3 w-3" />
+                    Yield <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
-                <th className="px-3 py-3 text-right">
+                <th className="px-2.5 py-2.5 text-right">
                   <button onClick={() => toggleSort('maxT2')} className="inline-flex items-center gap-1 hover:text-slate-900">
-                    Peak T² <ArrowUpDown className="h-3 w-3" />
+                    MSPC (T² / SPE) <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
-                <th className="px-3 py-3 text-right">
-                  <button onClick={() => toggleSort('maxSpe')} className="inline-flex items-center gap-1 hover:text-slate-900">
-                    Peak SPE <ArrowUpDown className="h-3 w-3" />
-                  </button>
-                </th>
-                <th className="px-3 py-3">Diagnostic Assessment</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="px-2.5 py-2.5">Diagnostic</th>
+                <th className="px-3.5 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filtered.map((b: BatchSummary) => (
-                <tr key={b.batchCode} className="transition hover:bg-slate-50/80">
-                  <td className="px-4 py-2.5 font-mono font-bold text-slate-900">{b.batchCode}</td>
-                  <td className="px-3 py-2.5 text-slate-600">{b.controlStrategy}</td>
-                  <td className="px-3 py-2.5">
-                    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${statusBadge(b.status)}`}>
-                      {b.status === 'In-Control' ? (
-                        <CheckCircle2 className="h-3 w-3" />
-                      ) : (
-                        <AlertTriangle className="h-3 w-3" />
-                      )}
-                      {b.status}
-                    </span>
-                  </td>
-                  <td
-                    className={`px-3 py-2.5 text-right font-mono font-bold ${
-                      b.finalTiterGL < 20 ? 'text-rose-600' : 'text-slate-900'
-                    }`}
-                  >
-                    {b.finalTiterGL.toFixed(2)} g/L
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono text-slate-700">
-                    {b.totalPenicillinKg.toLocaleString()}
-                  </td>
-                  <td
-                    className={`px-3 py-2.5 text-right font-mono ${
-                      b.maxT2 > overview.mspcLimits.t2Action99 ? 'font-bold text-rose-600' : 'text-slate-600'
-                    }`}
-                  >
-                    {b.maxT2.toFixed(1)}
-                  </td>
-                  <td
-                    className={`px-3 py-2.5 text-right font-mono ${
-                      b.maxSpe > overview.mspcLimits.speAction99 ? 'font-bold text-rose-600' : 'text-slate-600'
-                    }`}
-                  >
-                    {b.maxSpe.toFixed(1)}
-                  </td>
-                  <td className="max-w-[170px] truncate px-2.5 py-2.5 text-slate-600" title={b.diagnosticLabel}>
-                    {b.diagnosticLabel}
-                  </td>
-                  <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        onClick={() => onInspectBatch(b.batchCode)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-teal-400 hover:text-teal-700"
+              {filtered.map((b: BatchSummary) => {
+                const mspcBreach =
+                  b.maxT2 > overview.mspcLimits.t2Action99 || b.maxSpe > overview.mspcLimits.speAction99;
+                return (
+                  <tr key={b.batchCode} className="transition hover:bg-slate-50/80">
+                    <td className="px-3.5 py-2.5 font-mono font-bold text-slate-900">{b.batchCode}</td>
+                    <td className="px-2.5 py-2.5 text-slate-600">{b.controlStrategy.split(' ')[0]}</td>
+                    <td className="px-2.5 py-2.5">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusBadge(b.status)}`}
                       >
-                        <Eye className="h-3 w-3" /> Monitor
-                      </button>
-                      <button
-                        onClick={() => openDossier(b.batchCode)}
-                        className="inline-flex items-center gap-1 rounded-md bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
-                      >
-                        <FileText className="h-3 w-3" /> Dossier
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                        {b.status === 'In-Control' ? (
+                          <CheckCircle2 className="h-3 w-3" />
+                        ) : (
+                          <AlertTriangle className="h-3 w-3" />
+                        )}
+                        {b.status}
+                      </span>
+                    </td>
+                    <td
+                      className={`px-2.5 py-2.5 text-right font-mono font-bold ${
+                        b.finalTiterGL < 20 ? 'text-rose-600' : 'text-slate-900'
+                      }`}
+                    >
+                      {b.finalTiterGL.toFixed(1)} g/L
+                    </td>
+                    <td className="px-2.5 py-2.5 text-right font-mono text-slate-700">
+                      {b.totalPenicillinKg.toLocaleString()} kg
+                    </td>
+                    <td className="px-2.5 py-2.5 text-right font-mono">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            mspcBreach ? 'bg-rose-600' : 'bg-teal-600'
+                          }`}
+                        />
+                        <span className={mspcBreach ? 'font-bold text-rose-700' : 'text-slate-600'}>
+                          {b.maxT2.toFixed(0)} / {b.maxSpe.toFixed(0)}
+                        </span>
+                      </span>
+                    </td>
+                    <td className="max-w-[180px] truncate px-2.5 py-2.5 text-slate-600" title={b.diagnosticLabel}>
+                      {b.diagnosticLabel}
+                    </td>
+                    <td className="whitespace-nowrap px-3.5 py-2.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          onClick={() => onInspectBatch(b.batchCode)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-teal-500 hover:text-teal-800"
+                        >
+                          <Eye className="h-3 w-3" /> Monitor
+                        </button>
+                        <button
+                          onClick={() => openDossier(b.batchCode)}
+                          className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-200"
+                        >
+                          <FileText className="h-3 w-3" /> Dossier
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -347,7 +346,7 @@ export const BatchRegistryView: React.FC<Props> = ({
                           </div>
                           <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                             <div
-                              className="h-full rounded-full bg-teal-600"
+                              className="h-full rounded-full bg-teal-700"
                               style={{ width: `${Math.min(100, c.sharePct)}%` }}
                             />
                           </div>
@@ -358,7 +357,7 @@ export const BatchRegistryView: React.FC<Props> = ({
 
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                     <div className="flex items-center gap-1.5 font-semibold text-slate-800">
-                      <Database className="h-3.5 w-3.5 text-teal-600" /> Data Lineage &amp; Provenance
+                      <Database className="h-3.5 w-3.5 text-teal-700" /> Data Lineage &amp; Provenance
                     </div>
                     <div className="mt-1.5 space-y-1 font-mono text-[11px] text-slate-600">
                       <div>Dataset: IndPenSim V3.1 (DOI {overview.dataset.doi})</div>
@@ -388,7 +387,7 @@ export const BatchRegistryView: React.FC<Props> = ({
                     </button>
                     <button
                       onClick={() => printDeviationReport(drawerBatch, overview)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
                     >
                       <FileText className="h-3.5 w-3.5" /> Print / Save PDF
                     </button>
