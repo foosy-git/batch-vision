@@ -78,5 +78,5 @@ const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
 
 app.listen(PORT, HOST, () => {
-  console.log(`Batch Health listening on http://localhost:${PORT}`);
+  console.log(`Batch Vision listening on http://localhost:${PORT}`);
 });

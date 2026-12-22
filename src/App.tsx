@@ -155,7 +155,7 @@ export default function App() {
         <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-600 text-white shadow-md">
           <FlaskConical className="h-6 w-6 animate-pulse" />
         </div>
-        <div className="text-sm font-semibold text-slate-800">Initializing Batch Health…</div>
+        <div className="text-sm font-semibold text-slate-800">Initializing Batch Vision…</div>
         <div className="text-xs text-slate-500">Loading 100-batch industrial fermentation telemetry</div>
       </div>
     );
@@ -173,7 +173,7 @@ export default function App() {
             <FlaskConical className="h-5 w-5" />
           </div>
           <div>
-            <div className="text-sm font-bold tracking-tight text-slate-900">Batch Health</div>
+            <div className="text-sm font-bold tracking-tight text-slate-900">Batch Vision</div>
             <div className="text-[11px] font-medium text-slate-500">Bioprocess Verification</div>
           </div>
         </div>
@@ -245,7 +245,7 @@ export default function App() {
         >
           <div className="w-72 bg-white p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <span className="font-bold text-slate-900">Batch Health</span>
+              <span className="font-bold text-slate-900">Batch Vision</span>
               <button onClick={() => setMobileNavOpen(false)} className="p-1 text-slate-500">
                 <X className="h-5 w-5" />
               </button>

@@ -15,7 +15,7 @@ function triggerDownload(filename: string, content: string, mime = 'text/csv;cha
 export function exportBatchCsv(batch: BatchDetailPayload, doi: string) {
   const m = batch.meta;
   const headerLines = [
-    `# Batch Health — Batch Telemetry & Deviation Audit Export`,
+    `# Batch Vision — Batch Telemetry & Deviation Audit Export`,
     `# Batch ID,${m.batchCode},Control Strategy,${m.controlStrategy},Disposition,${m.status}`,
     `# Diagnostic,"${m.diagnosticLabel}",Final Titer (g/L),${m.finalTiterGL},Total Yield (kg),${m.totalPenicillinKg}`,
     `# Source Dataset,IndPenSim V3.1,DOI,${doi},Source File,${m.sourceFile}`,
@@ -46,14 +46,14 @@ export function exportBatchCsv(batch: BatchDetailPayload, doi: string) {
   );
 
   triggerDownload(
-    `BatchHealth_${m.batchCode}_CPV_Audit.csv`,
+    `BatchVision_${m.batchCode}_CPV_Audit.csv`,
     [...headerLines, ...rows].join('\n')
   );
 }
 
 export function exportCampaignCsv(batches: BatchSummary[], doi: string) {
   const headerLines = [
-    `# Batch Health — 100-Batch Campaign Stage 3 CPV Summary`,
+    `# Batch Vision — 100-Batch Campaign Stage 3 CPV Summary`,
     `# Source Dataset,IndPenSim V3.1,DOI,${doi},Scale,100000 L`,
     '',
     'Batch_Code,Control_Strategy,QA_Disposition,Duration_h,Final_Titer_g_L,Peak_Titer_g_L,Total_Yield_kg,Mean_Temp_C,Min_pH,Max_pH,Min_DO2_mg_L,Peak_T2,Peak_SPE,T2_Alarms,SPE_Alarms,Out_of_Envelope_Pct,Fault_Window,Primary_Contributor,Diagnostic_Assessment,Source_File',
@@ -85,7 +85,7 @@ export function exportCampaignCsv(batches: BatchSummary[], doi: string) {
   );
 
   triggerDownload(
-    `BatchHealth_IndPenSim_100Batches_CPV_Registry.csv`,
+    `BatchVision_IndPenSim_100Batches_CPV_Registry.csv`,
     [...headerLines, ...rows].join('\n')
   );
 }
@@ -134,7 +134,7 @@ export function printDeviationReport(batch: BatchDetailPayload, overview: Overvi
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Batch Health — ${m.batchCode} Deviation & CPV Brief</title>
+  <title>Batch Vision — ${m.batchCode} Deviation & CPV Brief</title>
   <style>
     body { font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; color: #0f172a; margin: 32px; line-height: 1.5; }
     .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 14px; margin-bottom: 20px; }
@@ -151,7 +151,7 @@ export function printDeviationReport(batch: BatchDetailPayload, overview: Overvi
 <body>
   <div class="header">
     <div>
-      <div style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#0f766e;font-weight:700;">Batch Health · Stage 3 Process Verification Brief</div>
+      <div style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#0f766e;font-weight:700;">Batch Vision · Stage 3 Process Verification Brief</div>
       <h1 style="margin:4px 0 2px;font-size:24px;">Batch ${m.batchCode} — Deviation & Process Capability Summary</h1>
       <div style="font-size:12px;color:#475569;">100,000 L Fed-Batch Fermentation (Penicillium chrysogenum) · Control Regime: <strong>${m.controlStrategy}</strong></div>
     </div>

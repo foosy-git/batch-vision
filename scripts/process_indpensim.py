@@ -3,7 +3,7 @@
 Process official IndPenSim 100-batch industrial-scale (100,000 L) fed-batch
 penicillin fermentation open dataset (Goldrick et al., 2019, CC BY 4.0,
 DOI: 10.17632/pdnjz7zz5x.1) into structured CPV, Golden Batch, and
-Multivariate SPC (PCA Hotelling T2 & SPE) analytics for Batch Health.
+Multivariate SPC (PCA Hotelling T2 & SPE) analytics for Batch Vision.
 """
 
 import csv
