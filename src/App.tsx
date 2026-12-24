@@ -10,10 +10,12 @@ import {
   LayoutDashboard,
   Menu,
   ShieldAlert,
+  Workflow,
   X,
 } from 'lucide-react';
 import type { BatchDetailPayload, GoldenEnvelopePayload, OverviewPayload } from './types';
 import { CampaignOverviewView } from './components/CampaignOverviewView';
+import { ProcessDigitalTwinView } from './components/ProcessDigitalTwinView';
 import { GoldenBatchView } from './components/GoldenBatchView';
 import { MultivariateSpcView } from './components/MultivariateSpcView';
 import { CpvCapabilityView } from './components/CpvCapabilityView';
@@ -22,7 +24,7 @@ import { MethodologyModal } from './components/MethodologyModal';
 import { BatchPicker } from './components/BatchPicker';
 import { exportBatchCsv, printDeviationReport } from './utils/export';
 
-type TabId = 'overview' | 'golden' | 'mspc' | 'cpv' | 'registry';
+type TabId = 'overview' | 'twin' | 'golden' | 'mspc' | 'cpv' | 'registry';
 
 const NAV_ITEMS: {
   id: TabId;
@@ -35,6 +37,12 @@ const NAV_ITEMS: {
     label: 'Campaign Overview',
     subtitle: 'Morning Huddle & Triage',
     icon: LayoutDashboard,
+  },
+  {
+    id: 'twin',
+    label: 'Process Digital Twin',
+    subtitle: 'Interactive P&ID & Sensors',
+    icon: Workflow,
   },
   {
     id: 'golden',
@@ -206,7 +214,7 @@ export default function App() {
 
   const devCount = overview.batches.filter((b) => b.status === 'Deviation').length;
   const ramanInSpec = overview.cpvByRegime['Raman PAT / APC (B061-B090)']?.titer.inSpecPct ?? 100;
-  const isBatchContextTab = activeTab === 'golden' || activeTab === 'mspc';
+  const isBatchContextTab = activeTab === 'twin' || activeTab === 'golden' || activeTab === 'mspc';
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900">
@@ -390,6 +398,24 @@ export default function App() {
               onInvestigateBatch={handleInvestigateBatch}
               onOpenCpv={() => setActiveTab('cpv')}
               onOpenRegistry={() => setActiveTab('registry')}
+              onOpenTwin={(code) => {
+                handleSelectBatch(code);
+                setActiveTab('twin');
+              }}
+            />
+          )}
+
+          {activeTab === 'twin' && (
+            <ProcessDigitalTwinView
+              overview={overview}
+              envelope={envelope}
+              activeBatch={activeBatch}
+              selectedCode={selectedCode}
+              isLoadingBatch={isLoadingBatch}
+              onOpenVariableInMonitor={(varKey, jump) =>
+                handleInvestigateBatch(selectedCode, { variable: varKey, jumpToOnset: jump })
+              }
+              onJumpToMspc={() => setActiveTab('mspc')}
             />
           )}
 

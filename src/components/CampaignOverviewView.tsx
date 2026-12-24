@@ -28,6 +28,7 @@ interface Props {
   onInvestigateBatch: (code: string, opts?: { variable?: string; jumpToOnset?: boolean }) => void;
   onOpenCpv: () => void;
   onOpenRegistry: () => void;
+  onOpenTwin: (code: string) => void;
 }
 
 export const CampaignOverviewView: React.FC<Props> = ({
@@ -35,6 +36,7 @@ export const CampaignOverviewView: React.FC<Props> = ({
   onInvestigateBatch,
   onOpenCpv,
   onOpenRegistry,
+  onOpenTwin,
 }) => {
   const raman = overview.cpvByRegime['Raman PAT / APC (B061-B090)'];
   const op = overview.cpvByRegime['Operator-Controlled (B031-B060)'];
@@ -349,16 +351,16 @@ export const CampaignOverviewView: React.FC<Props> = ({
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
               <button
-                onClick={onOpenCpv}
+                onClick={() => onOpenTwin('B092')}
                 className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-500"
               >
-                Open Stage 3 CPV &amp; APQR
+                Open Process Digital Twin
               </button>
               <button
-                onClick={() => onInvestigateBatch('B075', { variable: 'penicillin', jumpToOnset: false })}
+                onClick={onOpenCpv}
                 className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700"
               >
-                Inspect Golden Run B075
+                Stage 3 CPV &amp; APQR
               </button>
             </div>
           </div>
