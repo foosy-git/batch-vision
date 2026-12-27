@@ -28,6 +28,8 @@ import type {
   EnvelopeSlice,
   EnvelopeVarStats,
   GoldenEnvelopePayload,
+  LiveBatchContext,
+  LiveReactor,
   OverviewPayload,
 } from '../types';
 import { getOperationalAdvice } from '../utils/diagnostics';
@@ -39,6 +41,9 @@ interface Props {
   selectedCode: string;
   isLoadingBatch: boolean;
   liveHourTarget?: number | null;
+  liveContext?: LiveBatchContext | null;
+  liveReactors?: LiveReactor[];
+  onSelectLiveReactor?: (reactor: LiveReactor) => void;
   onOpenVariableInMonitor: (varKey: string, jumpToOnset?: boolean) => void;
   onJumpToMspc: () => void;
 }
@@ -329,6 +334,9 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
   selectedCode,
   isLoadingBatch,
   liveHourTarget,
+  liveContext,
+  liveReactors = [],
+  onSelectLiveReactor,
   onOpenVariableInMonitor,
   onJumpToMspc,
 }) => {
@@ -653,9 +661,90 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
   };
 
   const peakFaultHour = meta.peakAnomalyTimeH ?? advice.onsetHour;
+  const activeVesselLabel = liveContext ? liveContext.reactorId : 'R-201';
+  const activeBatchLabel = liveContext ? liveContext.liveBatchId : meta.batchCode;
+  const isLiveMode = Boolean(liveContext);
 
   return (
     <div className={`space-y-3.5 transition-opacity ${isLoadingBatch ? 'opacity-65' : 'opacity-100'}`}>
+      {/* 0. Active Batch Identity & Live Suite Vessel Switcher Banner */}
+      <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isLiveMode && liveContext ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-teal-800 ring-1 ring-teal-200">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-teal-600" />
+                Live Batch
+              </span>
+              <span className="rounded-md bg-slate-900 px-2.5 py-0.5 font-mono text-xs font-bold text-teal-300">
+                {liveContext.liveBatchId}
+              </span>
+              <span className="text-xs font-bold text-slate-900">
+                {liveContext.reactorId} · {liveContext.lineName}
+              </span>
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
+                Profile {meta.batchCode} · {liveContext.controlMode}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700">
+                Reference Batch
+              </span>
+              <span className="rounded-md bg-slate-900 px-2.5 py-0.5 font-mono text-xs font-bold text-white">
+                {meta.batchCode}
+              </span>
+              <span className="text-xs font-semibold text-slate-700">
+                {meta.controlStrategy} · {meta.status}
+              </span>
+            </>
+          )}
+        </div>
+
+        {liveReactors.length > 0 && onSelectLiveReactor && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Live Vessels:
+            </span>
+            {liveReactors.map((lr) => {
+              const isSelectedVessel = liveContext?.reactorId === lr.reactorId;
+              const isCip = lr.lifecycleState === 'CIP_SIP';
+              return (
+                <button
+                  key={lr.reactorId}
+                  disabled={isCip}
+                  onClick={() => onSelectLiveReactor(lr)}
+                  title={
+                    isCip
+                      ? `${lr.reactorId} is currently in 12h CIP/SIP turnaround`
+                      : `Inspect ${lr.liveBatchId} on ${lr.reactorId}`
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                    isSelectedVessel
+                      ? 'border-teal-600 bg-teal-50 text-teal-950 ring-1 ring-teal-500/30'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      lr.lifecycleState === 'ALARM'
+                        ? 'bg-rose-600'
+                        : isCip
+                        ? 'bg-slate-400'
+                        : 'bg-teal-600'
+                    }`}
+                  />
+                  <span>{lr.reactorId}</span>
+                  <span className="hidden text-[10px] text-slate-500 sm:inline">
+                    {isCip ? 'CIP/SIP' : lr.liveBatchId}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* 1. Digital Twin Replay & Layer Control Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
@@ -782,9 +871,10 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
         {/* Left: Interactive Engineering P&ID Schematic (8 cols) */}
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm xl:col-span-8">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold text-slate-900">
-                P&amp;ID Schematic · R-201 Upstream Fermentation Suite (100,000 L)
+                P&amp;ID Schematic · {activeVesselLabel} ·{' '}
+                <span className="font-mono text-teal-800">{activeBatchLabel}</span> (100,000 L)
               </span>
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -877,7 +967,7 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
 
               <rect x="314" y="16" width="432" height="536" rx="12" fill="#ffffff" fillOpacity="0.68" stroke="#e2e8f0" strokeDasharray="4 4" />
               <text x="326" y="34" fontSize={10} fontWeight={700} fill="#0f766e" letterSpacing="0.06em">
-                3 · R-201 BIOREACTOR (100,000 L)
+                3 · {activeVesselLabel} BIOREACTOR · {activeBatchLabel}
               </text>
 
               <rect x="760" y="16" width="286" height="536" rx="12" fill="#ffffff" fillOpacity="0.58" stroke="#e2e8f0" strokeDasharray="4 4" />
@@ -1112,16 +1202,19 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
               {/* Bottom Ring Sparger */}
               <rect x="480" y="418" width="100" height="5" rx="2.5" fill="#0f766e" />
 
-              {/* Vessel Tag Stamp */}
-              <rect x="488" y="182" width="84" height="20" rx="4" fill="#ffffff" fillOpacity="0.94" stroke="#cbd5e1" />
-              <text x="530" y="196" textAnchor="middle" fontSize={10} fontWeight={700} fontFamily="JetBrains Mono, monospace" fill="#0f172a">
-                R-201 · 100 m³
+              {/* Vessel Tag & Active Batch Stamp */}
+              <rect x="472" y="178" width="116" height="30" rx="5" fill="#0f172a" fillOpacity="0.92" />
+              <text x="530" y="191" textAnchor="middle" fontSize={9.5} fontWeight={700} fontFamily="JetBrains Mono, monospace" fill="#5eead4">
+                {activeBatchLabel}
+              </text>
+              <text x="530" y="203" textAnchor="middle" fontSize={8} fontWeight={600} fontFamily="JetBrains Mono, monospace" fill="#cbd5e1">
+                {activeVesselLabel} · 100 m³
               </text>
 
               {meta.controlStrategy === 'Raman PAT / APC' && (
-                <g transform="translate(474, 210)">
-                  <rect x="0" y="0" width="112" height="17" rx="8.5" fill="#0f766e" />
-                  <text x="56" y="11.5" textAnchor="middle" fontSize={8.5} fontWeight={700} fill="#ffffff">
+                <g transform="translate(474, 214)">
+                  <rect x="0" y="0" width="112" height="16" rx="8" fill="#0f766e" />
+                  <text x="56" y="11" textAnchor="middle" fontSize={8} fontWeight={700} fill="#ffffff">
                     RAMAN PAT ACTIVE
                   </text>
                 </g>

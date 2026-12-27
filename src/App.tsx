@@ -16,7 +16,14 @@ import {
 } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth } from './firebase';
-import type { BatchDetailPayload, GoldenEnvelopePayload, OverviewPayload } from './types';
+import type {
+  BatchDetailPayload,
+  GoldenEnvelopePayload,
+  LiveBatchContext,
+  LivePlantPayload,
+  LiveReactor,
+  OverviewPayload,
+} from './types';
 import { LivePlantFloorView } from './components/LivePlantFloorView';
 import { CampaignOverviewView } from './components/CampaignOverviewView';
 import { ProcessDigitalTwinView } from './components/ProcessDigitalTwinView';
@@ -87,6 +94,8 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [envelope, setEnvelope] = useState<GoldenEnvelopePayload | null>(null);
+  const [liveReactors, setLiveReactors] = useState<LiveReactor[]>([]);
+  const [liveContext, setLiveContext] = useState<LiveBatchContext | null>(null);
   const [selectedCode, setSelectedCode] = useState<string>('B092');
   const [compareCode, setCompareCode] = useState<string>('B075');
   const [selectedVar, setSelectedVar] = useState<string>('penicillin');
@@ -131,7 +140,11 @@ export default function App() {
     let cancelled = false;
     async function init() {
       try {
-        const [ovRes, envRes] = await Promise.all([fetch('/api/overview'), fetch('/api/envelope')]);
+        const [ovRes, envRes, liveRes] = await Promise.all([
+          fetch('/api/overview'),
+          fetch('/api/envelope'),
+          fetch('/api/plant/live'),
+        ]);
         if (!ovRes.ok || !envRes.ok) {
           throw new Error('Failed to load campaign dataset');
         }
@@ -142,6 +155,26 @@ export default function App() {
         if (!cancelled) {
           setOverview(ovJson);
           setEnvelope(envJson);
+          if (liveRes.ok) {
+            const liveJson: LivePlantPayload = await liveRes.json();
+            setLiveReactors(liveJson.reactors);
+            const defaultLive =
+              liveJson.reactors.find((r) => r.lifecycleState === 'ALARM') ??
+              liveJson.reactors.find((r) => r.lifecycleState === 'RUNNING');
+            if (defaultLive) {
+              setSelectedCode(defaultLive.batchCode);
+              setLiveHourTarget(defaultLive.simHour);
+              setLiveContext({
+                reactorId: defaultLive.reactorId,
+                lineName: defaultLive.lineName,
+                liveBatchId: defaultLive.liveBatchId,
+                batchCode: defaultLive.batchCode,
+                simHour: defaultLive.simHour,
+                lifecycleState: defaultLive.lifecycleState,
+                controlMode: defaultLive.controlMode,
+              });
+            }
+          }
         }
       } catch (e) {
         if (!cancelled) {
@@ -186,6 +219,7 @@ export default function App() {
   const handleSelectBatch = (code: string) => {
     setSelectedCode(code);
     setLiveHourTarget(null);
+    setLiveContext(null);
     if (code === compareCode) {
       setCompareCode('');
     }
@@ -193,9 +227,14 @@ export default function App() {
 
   const handleInvestigateBatch = (
     code: string,
-    opts?: { variable?: string; jumpToOnset?: boolean }
+    opts?: { variable?: string; jumpToOnset?: boolean; liveCtx?: LiveBatchContext }
   ) => {
-    handleSelectBatch(code);
+    setSelectedCode(code);
+    setLiveHourTarget(opts?.liveCtx ? opts.liveCtx.simHour : null);
+    setLiveContext(opts?.liveCtx ?? null);
+    if (code === compareCode) {
+      setCompareCode('');
+    }
     if (opts?.variable) {
       setSelectedVar(opts.variable);
     }
@@ -206,11 +245,24 @@ export default function App() {
     setMobileNavOpen(false);
   };
 
-  const handleWatchLiveTwin = (code: string, simHour: number) => {
-    setSelectedCode(code);
-    setLiveHourTarget(simHour);
+  const handleWatchLiveTwin = (ctx: LiveBatchContext) => {
+    setSelectedCode(ctx.batchCode);
+    setLiveHourTarget(ctx.simHour);
+    setLiveContext(ctx);
     setActiveTab('twin');
     setMobileNavOpen(false);
+  };
+
+  const handleSelectLiveReactorInTwin = (lr: LiveReactor) => {
+    handleWatchLiveTwin({
+      reactorId: lr.reactorId,
+      lineName: lr.lineName,
+      liveBatchId: lr.liveBatchId,
+      batchCode: lr.batchCode,
+      simHour: lr.simHour,
+      lifecycleState: lr.lifecycleState,
+      controlMode: lr.controlMode,
+    });
   };
 
   const handleInvestigateVariable = (variableKey: string) => {
@@ -376,9 +428,17 @@ export default function App() {
               <Menu className="h-5 w-5" />
             </button>
             <div>
-              <h1 className="text-sm font-bold text-slate-900 sm:text-base">
-                {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-sm font-bold text-slate-900 sm:text-base">
+                  {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
+                </h1>
+                {isBatchContextTab && liveContext && (
+                  <span className="inline-flex items-center gap-1.5 rounded-md bg-teal-50 px-2 py-0.5 font-mono text-[11px] font-bold text-teal-900 ring-1 ring-teal-200">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-teal-600" />
+                    {liveContext.liveBatchId} · {liveContext.reactorId}
+                  </span>
+                )}
+              </div>
               <p className="hidden text-[11px] text-slate-500 sm:block">
                 IndPenSim V3.1 · 100,000 L Upstream Suite ·{' '}
                 {overview.dataset.totalRawSamples.toLocaleString()} Sensor Records
@@ -393,7 +453,7 @@ export default function App() {
                   batches={overview.batches}
                   selectedCode={selectedCode}
                   onSelect={handleSelectBatch}
-                  label="Batch"
+                  label={liveContext ? 'Ref Profile' : 'Batch'}
                 />
                 {activeBatch && (
                   <>
@@ -429,8 +489,25 @@ export default function App() {
           {activeTab === 'live' && (
             <LivePlantFloorView
               user={user}
+              onLiveDataSynced={(reactors) => {
+                setLiveReactors(reactors);
+                setLiveContext((prev) => {
+                  if (!prev) return prev;
+                  const match = reactors.find((r) => r.reactorId === prev.reactorId);
+                  if (!match) return prev;
+                  return {
+                    reactorId: match.reactorId,
+                    lineName: match.lineName,
+                    liveBatchId: match.liveBatchId,
+                    batchCode: match.batchCode,
+                    simHour: match.simHour,
+                    lifecycleState: match.lifecycleState,
+                    controlMode: match.controlMode,
+                  };
+                });
+              }}
               onWatchLiveTwin={handleWatchLiveTwin}
-              onInspectGolden={(code) => handleInvestigateBatch(code)}
+              onInspectGolden={(code, ctx) => handleInvestigateBatch(code, { liveCtx: ctx })}
             />
           )}
 
@@ -455,8 +532,15 @@ export default function App() {
               selectedCode={selectedCode}
               isLoadingBatch={isLoadingBatch}
               liveHourTarget={liveHourTarget}
+              liveContext={liveContext}
+              liveReactors={liveReactors}
+              onSelectLiveReactor={handleSelectLiveReactorInTwin}
               onOpenVariableInMonitor={(varKey, jump) =>
-                handleInvestigateBatch(selectedCode, { variable: varKey, jumpToOnset: jump })
+                handleInvestigateBatch(selectedCode, {
+                  variable: varKey,
+                  jumpToOnset: jump,
+                  liveCtx: liveContext ?? undefined,
+                })
               }
               onJumpToMspc={() => setActiveTab('mspc')}
             />

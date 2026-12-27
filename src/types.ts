@@ -214,6 +214,8 @@ export interface LiveReactor {
   controlMode: string;
   runNumber: number;
   runId: string;
+  liveBatchId: string;
+  nextBatchId?: string;
   batchCode: string;
   lifecycleState: 'RUNNING' | 'CIP_SIP' | 'ALARM' | 'QA_HOLD';
   phase: string;
@@ -237,8 +239,19 @@ export interface LiveReactor {
   recentTrend: LiveTrendPoint[];
 }
 
+export interface LiveBatchContext {
+  reactorId: string;
+  lineName: string;
+  liveBatchId: string;
+  batchCode: string;
+  simHour: number;
+  lifecycleState: LiveReactor['lifecycleState'];
+  controlMode: string;
+}
+
 export interface CompletedBatchRecord {
   runId: string;
+  liveBatchId: string;
   reactorId: string;
   batchCode: string;
   controlStrategy: string;
@@ -257,6 +270,7 @@ export interface PlantAlarmRecord {
   alarmId: string;
   reactorId: string;
   runId: string;
+  liveBatchId: string;
   batchCode: string;
   simHour: number;
   severity: 'warn' | 'alarm';

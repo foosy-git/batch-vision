@@ -112,7 +112,7 @@
         "ownerId": { "type": "string", "maxLength": 128 },
         "authorName": { "type": "string", "maxLength": 80 },
         "reactorId": { "type": "string", "maxLength": 16, "pattern": "^(R-201[A-D]|SUITE)$" },
-        "batchCode": { "type": "string", "maxLength": 16 },
+        "batchCode": { "type": "string", "maxLength": 24, "pattern": "^(BV-[0-9]{4}-[A-D][0-9]{4}|B[0-9]{3}|SUITE)$" },
         "category": { "type": "string", "maxLength": 24, "pattern": "^(QA Hold|Handover|CAPA|Maintenance)$" },
         "note": { "type": "string", "maxLength": 500 },
         "createdAtMs": { "type": "number" }

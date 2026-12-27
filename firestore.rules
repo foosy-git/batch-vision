@@ -36,9 +36,9 @@ rules_version = '2';
 //   accessed directly from the browser via Firestore Web SDK.
 //   Fields:
 //     - ownerId: string (required, immutable, 1..128 chars, == request.auth.uid)
-//     - authorName: string (required, 1..80 chars)
+//     - authorName: string (required, immutable, 1..80 chars)
 //     - reactorId: string (required, enum: 'R-201A', 'R-201B', 'R-201C', 'R-201D', 'SUITE')
-//     - batchCode: string (required, 1..16 chars, matches '^(B[0-9]{3}|SUITE)$')
+//     - batchCode: string (required, 1..24 chars, matches '^(BV-[0-9]{4}-[A-D][0-9]{4}|B[0-9]{3}|SUITE)$')
 //     - category: string (required, enum: 'QA Hold', 'Handover', 'CAPA', 'Maintenance')
 //     - note: string (required, 1..500 chars)
 //     - createdAtMs: int (required, immutable, epoch ms in [1577836800000, 4102444800000])
@@ -62,8 +62,8 @@ rules_version = '2';
 //   - create:   Authenticated user (request.resource.data.ownerId == request.auth.uid
 //               + full schema validation)
 //   - update:   Owner only (resource.data.ownerId == request.auth.uid + full schema
-//               validation; immutable: ownerId, createdAtMs;
-//               mutable: authorName, reactorId, batchCode, category, note)
+//               validation; immutable: ownerId, authorName, createdAtMs;
+//               mutable: reactorId, batchCode, category, note)
 //   - delete:   Owner only (resource.data.ownerId == request.auth.uid)
 //
 // ===============================================================
@@ -124,8 +124,8 @@ service cloud.firestore {
         && validStringLength(data.authorName, 1, 80)
         && data.reactorId is string
         && data.reactorId in ['R-201A', 'R-201B', 'R-201C', 'R-201D', 'SUITE']
-        && validStringLength(data.batchCode, 1, 16)
-        && data.batchCode.matches('^(B[0-9]{3}|SUITE)$')
+        && validStringLength(data.batchCode, 1, 24)
+        && data.batchCode.matches('^(BV-[0-9]{4}-[A-D][0-9]{4}|B[0-9]{3}|SUITE)$')
         && data.category is string
         && data.category in ['QA Hold', 'Handover', 'CAPA', 'Maintenance']
         && validStringLength(data.note, 1, 500)
@@ -162,7 +162,7 @@ service cloud.firestore {
         && isValidShiftNote(request.resource.data);
       allow update: if isOwner(resource.data.ownerId)
         && isValidShiftNote(request.resource.data)
-        && areImmutableFieldsUnchanged(['ownerId', 'createdAtMs']);
+        && areImmutableFieldsUnchanged(['ownerId', 'authorName', 'createdAtMs']);
       allow delete: if isOwner(resource.data.ownerId);
     }
 

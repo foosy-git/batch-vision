@@ -70,6 +70,24 @@ function getPhaseForHour(h) {
   return 'Phase IV · Harvest';
 }
 
+/**
+ * Generates a globally unique cGMP-style Batch / Lot ID for every new run:
+ * e.g., BV-2612-A0104 (Plant BV · YYMM start · Reactor Line A-D · 4-digit sequence).
+ */
+function formatUniqueBatchId(reactorId, runNumber, startedAtMs) {
+  const d = new Date(startedAtMs || Date.now());
+  const yy = String(d.getUTCFullYear()).slice(-2);
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const line = String(reactorId || 'R-201A').slice(-1).toUpperCase();
+  const seq = String(Math.max(1, Number(runNumber) || 1)).padStart(4, '0');
+  return `BV-${yy}${mm}-${line}${seq}`;
+}
+
+function parseRunNumberFromRunId(runId, fallback = 104) {
+  const m = String(runId || '').match(/RUN-(\d+)/i);
+  return m ? Number(m[1]) : fallback;
+}
+
 function lerp(a, b, t) {
   if (a === null || a === undefined) return b ?? 0;
   if (b === null || b === undefined) return a ?? 0;
@@ -175,6 +193,7 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
       const startedAtMs = Math.round(nowMs - line.initialElapsedH * HOUR_MS);
       const runNumber = 104;
       const runId = `${line.reactorId}-RUN-${runNumber}`;
+      const liveBatchId = formatUniqueBatchId(line.reactorId, runNumber, startedAtMs);
       const telemetry = interpolateAtHour(batchDetail, line.initialElapsedH, line.reactorId, nowMs);
 
       const reactorDoc = {
@@ -183,6 +202,8 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
         controlMode: line.controlMode,
         runNumber,
         runId,
+        liveBatchId,
+        nextBatchId: '',
         batchCode: line.initialBatch,
         lifecycleState: telemetry.severity === 'alarm' ? 'ALARM' : 'RUNNING',
         phase: telemetry.phase,
@@ -218,6 +239,7 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
           alarmId: `ALM-${runId}-${Math.floor(telemetry.simHour)}`,
           reactorId: line.reactorId,
           runId,
+          liveBatchId,
           batchCode: line.initialBatch,
           simHour: telemetry.simHour,
           severity: 'alarm',
@@ -238,9 +260,12 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
         const prevCode = line.pool[prev % line.pool.length];
         const prevMeta = batchesByCode.get(prevCode);
         const prevStartMs = Math.round(cursorEndMs - prevMeta.durationH * HOUR_MS);
-        const prevRunId = `${line.reactorId}-RUN-${runNumber - prev}`;
+        const prevRunNum = runNumber - prev;
+        const prevRunId = `${line.reactorId}-RUN-${prevRunNum}`;
+        const prevBatchId = formatUniqueBatchId(line.reactorId, prevRunNum, prevStartMs);
         completed.push({
           runId: prevRunId,
+          liveBatchId: prevBatchId,
           reactorId: line.reactorId,
           batchCode: prevCode,
           controlStrategy: prevMeta.controlStrategy,
@@ -259,6 +284,7 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
             alarmId: `ALM-${prevRunId}-HIST`,
             reactorId: line.reactorId,
             runId: prevRunId,
+            liveBatchId: prevBatchId,
             batchCode: prevCode,
             simHour: prevMeta.peakAnomalyTimeH ?? 90,
             severity: 'alarm',
@@ -357,20 +383,30 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
     for (const r of state.reactors) {
       const lineCfg = REACTOR_LINES.find((l) => l.reactorId === r.reactorId) ?? REACTOR_LINES[0];
       let cur = { ...r };
+      if (!cur.liveBatchId) {
+        cur.liveBatchId = formatUniqueBatchId(cur.reactorId, cur.runNumber, cur.startedAtMs);
+        stateMutated = true;
+      }
+      if (cur.nextBatchId === undefined) {
+        cur.nextBatchId = '';
+      }
       let safetyLoops = 0;
 
       while (safetyLoops < 10) {
         safetyLoops++;
         if (cur.lifecycleState === 'CIP_SIP') {
+          const nextRunNum = (cur.runNumber || 100) + 1;
+          const upcomingBatchId = formatUniqueBatchId(cur.reactorId, nextRunNum, cur.cipEndsAtMs || nowMs);
           if (nowMs >= cur.cipEndsAtMs) {
-            // Start next scheduled batch seamlessly at cipEndsAtMs
-            const nextRunNum = (cur.runNumber || 100) + 1;
+            // Start next scheduled batch seamlessly at cipEndsAtMs with a brand-new unique Batch ID
             const nextCode = lineCfg.pool[nextRunNum % lineCfg.pool.length];
             const nextMeta = batchesByCode.get(nextCode);
             cur = {
               ...cur,
               runNumber: nextRunNum,
               runId: `${cur.reactorId}-RUN-${nextRunNum}`,
+              liveBatchId: upcomingBatchId,
+              nextBatchId: '',
               batchCode: nextCode,
               lifecycleState: 'RUNNING',
               startedAtMs: cur.cipEndsAtMs,
@@ -386,6 +422,7 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
           const cipElapsedH = Math.max(0, CIP_DURATION_H - remainingH);
           cur = {
             ...cur,
+            nextBatchId: upcomingBatchId,
             phase: 'CIP / SIP Turnaround',
             simHour: round(cipElapsedH, 2),
             progressPct: round(Math.min(100, (cipElapsedH / CIP_DURATION_H) * 100), 1),
@@ -399,7 +436,7 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
             liveT2: 0,
             liveSpe: 0,
             severity: 'normal',
-            activeFaultLabel: `Sterilization & Turnaround (${remainingH.toFixed(1)}h remaining)`,
+            activeFaultLabel: `Sterilization & Turnaround · Next: ${upcomingBatchId} (${remainingH.toFixed(1)}h)`,
             lastSyncedAtMs: nowMs,
           };
           break;
@@ -411,10 +448,11 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
         const batchDetail = loadBatch(cur.batchCode);
 
         if (elapsedH >= batchMeta.durationH) {
-          // Batch completed while idle or running! Archive it into historian
+          // Batch completed while idle or running! Archive it into historian with its unique Batch ID
           const completedAtMs = Math.round(cur.startedAtMs + batchMeta.durationH * HOUR_MS);
           const archived = {
             runId: cur.runId,
+            liveBatchId: cur.liveBatchId || formatUniqueBatchId(cur.reactorId, cur.runNumber, cur.startedAtMs),
             reactorId: cur.reactorId,
             batchCode: cur.batchCode,
             controlStrategy: batchMeta.controlStrategy,
@@ -433,6 +471,11 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
             ...cur,
             lifecycleState: 'CIP_SIP',
             cipEndsAtMs: completedAtMs + CIP_DURATION_H * HOUR_MS,
+            nextBatchId: formatUniqueBatchId(
+              cur.reactorId,
+              (cur.runNumber || 100) + 1,
+              completedAtMs + CIP_DURATION_H * HOUR_MS
+            ),
             lastSyncedAtMs: nowMs,
           };
           stateMutated = true;
@@ -451,6 +494,7 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
             alarmId,
             reactorId: cur.reactorId,
             runId: cur.runId,
+            liveBatchId: cur.liveBatchId,
             batchCode: cur.batchCode,
             simHour: tel.simHour,
             severity: 'alarm',
@@ -468,6 +512,7 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
 
         cur = {
           ...cur,
+          nextBatchId: '',
           lifecycleState: nextLifecycle,
           phase: tel.phase,
           simHour: tel.simHour,
@@ -496,8 +541,22 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
       updatedReactors.push(cur);
     }
 
+    // Backfill liveBatchId on any pre-existing completed batches or alarms read from Firestore
+    const backfilledCompleted = state.completed.map((c) => {
+      if (c.liveBatchId) return c;
+      const runNum = parseRunNumberFromRunId(c.runId, 102);
+      return { ...c, liveBatchId: formatUniqueBatchId(c.reactorId, runNum, c.startedAtMs) };
+    });
+    const backfilledAlarms = state.alarms.map((a) => {
+      if (a.liveBatchId) return a;
+      const runNum = parseRunNumberFromRunId(a.runId, 104);
+      return { ...a, liveBatchId: formatUniqueBatchId(a.reactorId, runNum, a.createdAtMs) };
+    });
+    const hadMissingIds =
+      state.completed.some((c) => !c.liveBatchId) || state.alarms.some((a) => !a.liveBatchId);
+
     // Persist changes to Firestore (or local memory fallback) respecting write budget
-    if (stateMutated || shouldCheckpoint) {
+    if (stateMutated || shouldCheckpoint || hadMissingIds) {
       lastWriteCheckMs = nowMs;
       if (state.storageMode === 'firestore' && db) {
         const wb = db.batch();
@@ -510,22 +569,30 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
         for (const a of newAlarms) {
           wb.set(db.collection('plant_alarms').doc(a.alarmId), a);
         }
+        if (hadMissingIds) {
+          for (const c of backfilledCompleted) {
+            wb.set(db.collection('completed_batches').doc(c.runId), c, { merge: true });
+          }
+          for (const a of backfilledAlarms) {
+            wb.set(db.collection('plant_alarms').doc(a.alarmId), a, { merge: true });
+          }
+        }
         await wb.commit();
       } else {
         memoryReactors = updatedReactors;
-        memoryCompleted = [...newCompleted, ...state.completed].slice(0, 30);
-        memoryAlarms = [...newAlarms, ...state.alarms].slice(0, 30);
+        memoryCompleted = [...newCompleted, ...backfilledCompleted].slice(0, 30);
+        memoryAlarms = [...newAlarms, ...backfilledAlarms].slice(0, 30);
       }
     }
 
-    const mergedCompleted = [...newCompleted, ...state.completed]
+    const mergedCompleted = [...newCompleted, ...backfilledCompleted]
       .sort((a, b) => b.completedAtMs - a.completedAtMs)
       .slice(0, 30);
-    const mergedAlarms = [...newAlarms, ...state.alarms]
+    const mergedAlarms = [...newAlarms, ...backfilledAlarms]
       .sort((a, b) => b.createdAtMs - a.createdAtMs)
       .slice(0, 30);
 
-    // Enrich reactors with recent trajectory tail (last 24 sim hours) for live sparklines
+    // Enrich reactors with recent trajectory tail (last 48 sim hours) for live sparklines
     const enrichedReactors = updatedReactors.map((r) => {
       if (r.lifecycleState === 'CIP_SIP') {
         return { ...r, recentTrend: [] };
@@ -587,12 +654,15 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
     const nextRunNum = (existing.runNumber || 100) + 1;
     const runId = `${reactorId}-RUN-${nextRunNum}`;
     const startedAtMs = Math.round(nowMs - scenario.simHour * HOUR_MS);
+    const liveBatchId = formatUniqueBatchId(reactorId, nextRunNum, startedAtMs);
     const tel = interpolateAtHour(batchDetail, scenario.simHour, reactorId, nowMs);
 
     const updatedReactor = {
       ...existing,
       runNumber: nextRunNum,
       runId,
+      liveBatchId,
+      nextBatchId: '',
       batchCode: scenario.batchCode,
       lifecycleState: 'ALARM',
       phase: tel.phase,
@@ -619,6 +689,7 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
       alarmId: `ALM-${runId}-LIVE`,
       reactorId,
       runId,
+      liveBatchId,
       batchCode: scenario.batchCode,
       simHour: tel.simHour,
       severity: 'alarm',
@@ -656,13 +727,16 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
     let updatedReactor;
 
     if (mode === 'cip') {
+      const cipEnd = nowMs + CIP_DURATION_H * HOUR_MS;
+      const upcomingBatchId = formatUniqueBatchId(reactorId, nextRunNum, cipEnd);
       updatedReactor = {
         ...existing,
         lifecycleState: 'CIP_SIP',
         phase: 'CIP / SIP Turnaround',
-        cipEndsAtMs: nowMs + CIP_DURATION_H * HOUR_MS,
+        cipEndsAtMs: cipEnd,
+        nextBatchId: upcomingBatchId,
         severity: 'normal',
-        activeFaultLabel: 'Manual CIP/SIP Turnaround Initiated',
+        activeFaultLabel: `Manual CIP/SIP Turnaround · Next: ${upcomingBatchId}`,
         lastSyncedAtMs: nowMs,
       };
     } else {
@@ -670,15 +744,19 @@ export function createPlantEngine({ db, loadBatch, overviewData, envelopeData })
       const batchMeta = batchesByCode.get(goldenCode);
       const batchDetail = loadBatch(goldenCode);
       const simHour = 96.0;
+      const startedAtMs = Math.round(nowMs - simHour * HOUR_MS);
+      const liveBatchId = formatUniqueBatchId(reactorId, nextRunNum, startedAtMs);
       const tel = interpolateAtHour(batchDetail, simHour, reactorId, nowMs);
       updatedReactor = {
         ...existing,
         runNumber: nextRunNum,
         runId: `${reactorId}-RUN-${nextRunNum}`,
+        liveBatchId,
+        nextBatchId: '',
         batchCode: goldenCode,
         lifecycleState: 'RUNNING',
         phase: tel.phase,
-        startedAtMs: Math.round(nowMs - simHour * HOUR_MS),
+        startedAtMs,
         cipEndsAtMs: 0,
         durationH: batchMeta.durationH,
         simHour: tel.simHour,
