@@ -1,0 +1,177 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Batch Vision 24/7 Bioprocess Plant
+// ===============================================================
+//
+// Collection: plant_reactors/{reactorId}
+//   Server-owned live telemetry, batch progression, and lifecycle state for
+//   the 4 × 100,000 L bioreactors (R-201A..D). Managed exclusively by the
+//   Express backend (plantEngine.js / server.js) via Firebase Admin SDK and
+//   served read-only to browsers through GET /api/plant/live.
+//   Fields: reactorId, lineName, controlMode, runNumber, runId, batchCode,
+//     lifecycleState, phase, startedAtMs, cipEndsAtMs, durationH, simHour,
+//     progressPct, liveTiterGL, liveTempC, livePh, liveDoMgL, liveVolumeL,
+//     liveAeration, liveSugarFeed, liveT2, liveSpe, severity,
+//     activeFaultLabel, lastSyncedAtMs
+//
+// Collection: completed_batches/{runId}
+//   Server-owned historian archive of completed fermentation runs. Managed
+//   exclusively by the Express backend via Firebase Admin SDK.
+//   Fields: runId, reactorId, batchCode, controlStrategy, startedAtMs,
+//     completedAtMs, durationH, finalTiterGL, totalPenicillinKg, maxT2,
+//     maxSpe, status, diagnosticLabel
+//
+// Collection: plant_alarms/{alarmId}
+//   Server-owned process excursion alarm log. Created and updated (including
+//   authenticated operator acknowledgements verified via adminAuth.verifyIdToken)
+//   exclusively by the Express backend via Firebase Admin SDK.
+//   Fields: alarmId, reactorId, runId, batchCode, simHour, severity, message,
+//     primaryDriver, createdAtMs, acknowledged, acknowledgedByUid,
+//     acknowledgedByName, acknowledgedAtMs, ackNote
+//
+// Collection: shift_notes/{noteId}
+//   Document ID: Auto-generated Firestore document ID (via addDoc)
+//   Strictly private per-user operator shift handover & QA logbook entries
+//   accessed directly from the browser via Firestore Web SDK.
+//   Fields:
+//     - ownerId: string (required, immutable, 1..128 chars, == request.auth.uid)
+//     - authorName: string (required, 1..80 chars)
+//     - reactorId: string (required, enum: 'R-201A', 'R-201B', 'R-201C', 'R-201D', 'SUITE')
+//     - batchCode: string (required, 1..16 chars, matches '^(B[0-9]{3}|SUITE)$')
+//     - category: string (required, enum: 'QA Hold', 'Handover', 'CAPA', 'Maintenance')
+//     - note: string (required, 1..500 chars)
+//     - createdAtMs: int (required, immutable, epoch ms in [1577836800000, 4102444800000])
+//
+// ===============================================================
+// Principal Access Matrix
+// ===============================================================
+//
+// Collection: plant_reactors/{reactorId}
+//   - get/list/create/update/delete: Server Admin SDK ONLY (client denied)
+//
+// Collection: completed_batches/{runId}
+//   - get/list/create/update/delete: Server Admin SDK ONLY (client denied)
+//
+// Collection: plant_alarms/{alarmId}
+//   - get/list/create/update/delete: Server Admin SDK ONLY (client denied)
+//
+// Collection: shift_notes/{noteId}
+//   - get/list: Owner only (resource.data.ownerId == request.auth.uid;
+//               aligns with where('ownerId', '==', user.uid))
+//   - create:   Authenticated user (request.resource.data.ownerId == request.auth.uid
+//               + full schema validation)
+//   - update:   Owner only (resource.data.ownerId == request.auth.uid + full schema
+//               validation; immutable: ownerId, createdAtMs;
+//               mutable: authorName, reactorId, batchCode, category, note)
+//   - delete:   Owner only (resource.data.ownerId == request.auth.uid)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -----------------------------------------------------------
+    // Helper Functions
+    // -----------------------------------------------------------
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function ownerIdUnchanged() {
+      return 'ownerId' in request.resource.data
+        && request.resource.data.ownerId == request.auth.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function validStringLength(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // -----------------------------------------------------------
+    // Domain Validators (Mandatory on BOTH create and update)
+    // -----------------------------------------------------------
+
+    function isValidShiftNote(data) {
+      let allowedFields = [
+        'ownerId',
+        'authorName',
+        'reactorId',
+        'batchCode',
+        'category',
+        'note',
+        'createdAtMs'
+      ];
+      return hasOnlyAllowedFields(allowedFields)
+        && hasRequiredFields(allowedFields)
+        && validStringLength(data.ownerId, 1, 128)
+        && validStringLength(data.authorName, 1, 80)
+        && data.reactorId is string
+        && data.reactorId in ['R-201A', 'R-201B', 'R-201C', 'R-201D', 'SUITE']
+        && validStringLength(data.batchCode, 1, 16)
+        && data.batchCode.matches('^(B[0-9]{3}|SUITE)$')
+        && data.category is string
+        && data.category in ['QA Hold', 'Handover', 'CAPA', 'Maintenance']
+        && validStringLength(data.note, 1, 500)
+        && data.createdAtMs is int
+        && data.createdAtMs >= 1577836800000
+        && data.createdAtMs <= 4102444800000;
+    }
+
+    // -----------------------------------------------------------
+    // Server-Owned Plant Telemetry & Historian Collections
+    // (Read and written exclusively via Node.js Firebase Admin SDK)
+    // -----------------------------------------------------------
+
+    match /plant_reactors/{reactorId} {
+      allow read, write: if false;
+    }
+
+    match /completed_batches/{runId} {
+      allow read, write: if false;
+    }
+
+    match /plant_alarms/{alarmId} {
+      allow read, write: if false;
+    }
+
+    // -----------------------------------------------------------
+    // Private Per-User Operator Shift Logbook
+    // -----------------------------------------------------------
+
+    match /shift_notes/{noteId} {
+      allow read: if isOwner(resource.data.ownerId);
+      allow create: if isAuthenticated()
+        && ownerIdUnchanged()
+        && isValidShiftNote(request.resource.data);
+      allow update: if isOwner(resource.data.ownerId)
+        && isValidShiftNote(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAtMs']);
+      allow delete: if isOwner(resource.data.ownerId);
+    }
+
+    // -----------------------------------------------------------
+    // Default Deny All Unmatched Paths & Subcollections
+    // -----------------------------------------------------------
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

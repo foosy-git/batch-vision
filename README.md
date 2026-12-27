@@ -8,24 +8,28 @@ An interactive web application supporting day-to-day Manufacturing Science & Tec
 
 ## Core Capabilities
 
-1. **Campaign Overview (Morning Huddle Triage)**
+1. **24/7 Live Plant Floor (Real-World Cadence Control Room)**
+   - Simulates a continuous **4 × 100,000 L staggered bioreactor suite (`R-201A` – `R-201D`)** running at **1× real-world industrial cadence** (~9.5-day fed-batch cycles + 12-hour CIP/SIP turnarounds) using a deterministic wall-clock catch-up historian persisted in **Cloud Firestore**.
+   - Publicly viewable from desktop or mobile anywhere, with real-time alarms, completed batch shift historian, 1-click **Live P&ID Twin** deep-links, and Google-authenticated operator controls (**Acknowledge Alarm**, **Inject Live Fault Scenarios**, **Restore Golden / CIP-SIP**, and a private **Operator Shift Logbook**).
+
+2. **Campaign Overview (Morning Huddle Triage)**
    - Executive KPIs (Right-First-Time %, Golden Harvest Titer, QA Deviations, API Yield at Risk in `kg`) and a prioritized Deviation Triage Queue with 1-click fault-onset investigation links.
 
-2. **Interactive Process Digital Twin (P&ID Schematic)**
+3. **Interactive Process Digital Twin (P&ID Schematic)**
    - Live engineering schematic of the `100,000 L` fed-batch bioreactor suite (`T-101` Sugar, `T-102` PAA, `T-103` Acid/Base, `HX-101` Chiller Jacket, `C-101` Sterile Air Compressor & `0.2µm` Filter, `R-201` Vessel with dynamic broth level and bubbles, `E-301` Condenser, `AT-301` Off-Gas Mass Spec, Offline QC Lab, and `T-401` Harvest).
    - Displays all 14 monitored ISA-5.1 sensor tags with live readings, real-time `±2σ / ±3σ` fault glow, layer filters, 5-step process flow guide, and click-to-inspect sensor loop cards.
 
-3. **Golden Batch Monitor & Live Replay Simulator**
+4. **Golden Batch Monitor & Live Replay Simulator**
    - Replay any of the 100 bioreactor batches (`1×`, `3×`, `8×` speed, manual scrubber, or 1-click **Jump to Onset**) against **±2σ Warning** and **±3σ Action** Golden Batch envelopes (`Raman PAT` n=30 or `All Normal` n=90), with CQA `20.0 g/L` LSL line, phase dividers, and side-by-side **Batch Diff**.
 
-4. **Multivariate SPC (PCA Hotelling's T² & SPE) & Fault Diagnostics**
+5. **Multivariate SPC (PCA Hotelling's T² & SPE) & Fault Diagnostics**
    - 4-component batch-unfolded PCA model calibrated on Raman PAT Golden Runs (`B061`–`B090`), explaining **79.0%** of normal operating variance across 10 online CPPs/PAT sensors.
    - Synchronized **Hotelling's T²** and **SPE (Q-Statistic)** control charts, clickable **Root-Cause Variable Contributions** cross-linked to Golden Batch trajectories, offline QC assay verification, and a 1-click **Fault Campaign Matrix (`B091`–`B100`)**.
 
-5. **FDA Stage 3 CPV & APQR Process Capability**
+6. **FDA Stage 3 CPV & APQR Process Capability**
    - Compares control strategies across the full campaign (**Recipe-Driven**, **Operator-Controlled**, **Raman PAT / APC**, and **Fault / Deviation**) with a side-by-side multi-regime capability table (`Cp / Cpk / Pp / Ppk`) and interactive 100-batch **Campaign I-Chart** with Western Electric / Nelson run-rule highlighting.
 
-6. **Batch Registry & Audit-Ready Exports**
+7. **Batch Registry & Audit-Ready Exports**
    - Searchable, sortable 100-batch registry with QA disposition filtering (`In-Control`, `Alert`, `Deviation`), slide-over Audit Dossier drawer, and 1-click **CSV Audit Export** + **Printable PDF Deviation Brief**.
    - Full cGMP data lineage: every chart point and offline lab assay retains its exact source CSV row number.
 

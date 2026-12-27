@@ -198,3 +198,112 @@ export interface OverviewPayload {
   nelsonFlags: Record<string, NelsonFlag>;
   batches: BatchSummary[];
 }
+
+export interface LiveTrendPoint {
+  timeH: number;
+  penicillin: number | null;
+  tempC: number | null;
+  ph: number | null;
+  do2: number | null;
+  t2: number;
+}
+
+export interface LiveReactor {
+  reactorId: string;
+  lineName: string;
+  controlMode: string;
+  runNumber: number;
+  runId: string;
+  batchCode: string;
+  lifecycleState: 'RUNNING' | 'CIP_SIP' | 'ALARM' | 'QA_HOLD';
+  phase: string;
+  startedAtMs: number;
+  cipEndsAtMs: number;
+  durationH: number;
+  simHour: number;
+  progressPct: number;
+  liveTiterGL: number;
+  liveTempC: number;
+  livePh: number;
+  liveDoMgL: number;
+  liveVolumeL: number;
+  liveAeration: number;
+  liveSugarFeed: number;
+  liveT2: number;
+  liveSpe: number;
+  severity: 'normal' | 'warn' | 'alarm';
+  activeFaultLabel: string;
+  lastSyncedAtMs: number;
+  recentTrend: LiveTrendPoint[];
+}
+
+export interface CompletedBatchRecord {
+  runId: string;
+  reactorId: string;
+  batchCode: string;
+  controlStrategy: string;
+  startedAtMs: number;
+  completedAtMs: number;
+  durationH: number;
+  finalTiterGL: number;
+  totalPenicillinKg: number;
+  maxT2: number;
+  maxSpe: number;
+  status: BatchStatus;
+  diagnosticLabel: string;
+}
+
+export interface PlantAlarmRecord {
+  alarmId: string;
+  reactorId: string;
+  runId: string;
+  batchCode: string;
+  simHour: number;
+  severity: 'warn' | 'alarm';
+  message: string;
+  primaryDriver: string;
+  createdAtMs: number;
+  acknowledged: boolean;
+  acknowledgedByUid: string;
+  acknowledgedByName: string;
+  acknowledgedAtMs: number;
+  ackNote: string;
+}
+
+export interface FaultScenarioOption {
+  key: string;
+  batchCode: string;
+  simHour: number;
+  label: string;
+}
+
+export interface LivePlantPayload {
+  serverTimeMs: number;
+  cadenceLabel: string;
+  storageMode: string;
+  summary: {
+    activeReactors: number;
+    cipReactors: number;
+    alarmReactors: number;
+    unackedAlarms: number;
+    completedRunsCount: number;
+    rollingRftPct: number;
+    cumulativeYieldKg: number;
+  };
+  reactors: LiveReactor[];
+  completedBatches: CompletedBatchRecord[];
+  alarms: PlantAlarmRecord[];
+  faultScenarios: FaultScenarioOption[];
+}
+
+export interface ShiftNoteRecord {
+  id: string;
+  ownerId: string;
+  authorName: string;
+  reactorId: string;
+  batchCode: string;
+  category: 'QA Hold' | 'Handover' | 'CAPA' | 'Maintenance';
+  note: string;
+  createdAtMs: number;
+}
+

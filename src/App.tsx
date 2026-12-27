@@ -9,11 +9,15 @@ import {
   FlaskConical,
   LayoutDashboard,
   Menu,
+  Radio,
   ShieldAlert,
   Workflow,
   X,
 } from 'lucide-react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { auth } from './firebase';
 import type { BatchDetailPayload, GoldenEnvelopePayload, OverviewPayload } from './types';
+import { LivePlantFloorView } from './components/LivePlantFloorView';
 import { CampaignOverviewView } from './components/CampaignOverviewView';
 import { ProcessDigitalTwinView } from './components/ProcessDigitalTwinView';
 import { GoldenBatchView } from './components/GoldenBatchView';
@@ -24,14 +28,22 @@ import { MethodologyModal } from './components/MethodologyModal';
 import { BatchPicker } from './components/BatchPicker';
 import { exportBatchCsv, printDeviationReport } from './utils/export';
 
-type TabId = 'overview' | 'twin' | 'golden' | 'mspc' | 'cpv' | 'registry';
+type TabId = 'live' | 'overview' | 'twin' | 'golden' | 'mspc' | 'cpv' | 'registry';
 
 const NAV_ITEMS: {
   id: TabId;
   label: string;
   subtitle: string;
   icon: React.ComponentType<{ className?: string }>;
+  liveDot?: boolean;
 }[] = [
+  {
+    id: 'live',
+    label: 'Live Plant Floor',
+    subtitle: '24/7 Real-Time 4-Vessel Suite',
+    icon: Radio,
+    liveDot: true,
+  },
   {
     id: 'overview',
     label: 'Campaign Overview',
@@ -71,13 +83,15 @@ const NAV_ITEMS: {
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const [activeTab, setActiveTab] = useState<TabId>('live');
+  const [user, setUser] = useState<User | null>(null);
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [envelope, setEnvelope] = useState<GoldenEnvelopePayload | null>(null);
   const [selectedCode, setSelectedCode] = useState<string>('B092');
   const [compareCode, setCompareCode] = useState<string>('B075');
   const [selectedVar, setSelectedVar] = useState<string>('penicillin');
   const [jumpToOnsetToken, setJumpToOnsetToken] = useState<number>(0);
+  const [liveHourTarget, setLiveHourTarget] = useState<number | null>(null);
   const [activeBatch, setActiveBatch] = useState<BatchDetailPayload | null>(null);
   const [compareBatch, setCompareBatch] = useState<BatchDetailPayload | null>(null);
   const [isLoadingBatch, setIsLoadingBatch] = useState<boolean>(false);
@@ -86,6 +100,14 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const cacheRef = useRef<Map<string, BatchDetailPayload>>(new Map());
+
+  // Track signed-in operator state via Firebase Auth (never blocks public viewing)
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setUser(u);
+    });
+    return () => unsub();
+  }, []);
 
   const fetchBatch = useCallback(async (code: string): Promise<BatchDetailPayload | null> => {
     if (!code) return null;
@@ -163,6 +185,7 @@ export default function App() {
 
   const handleSelectBatch = (code: string) => {
     setSelectedCode(code);
+    setLiveHourTarget(null);
     if (code === compareCode) {
       setCompareCode('');
     }
@@ -180,6 +203,13 @@ export default function App() {
       setJumpToOnsetToken((t) => t + 1);
     }
     setActiveTab('golden');
+    setMobileNavOpen(false);
+  };
+
+  const handleWatchLiveTwin = (code: string, simHour: number) => {
+    setSelectedCode(code);
+    setLiveHourTarget(simHour);
+    setActiveTab('twin');
     setMobileNavOpen(false);
   };
 
@@ -207,7 +237,7 @@ export default function App() {
           <FlaskConical className="h-6 w-6 animate-pulse" />
         </div>
         <div className="text-sm font-semibold text-slate-800">Initializing Batch Vision…</div>
-        <div className="text-xs text-slate-500">Loading 100-batch industrial fermentation telemetry</div>
+        <div className="text-xs text-slate-500">Connecting to 24/7 plant telemetry &amp; historian</div>
       </div>
     );
   }
@@ -232,7 +262,7 @@ export default function App() {
 
         <nav className="flex-1 space-y-1 p-2.5">
           <div className="px-2.5 pb-1 pt-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            MSAT &amp; Quality
+            Operations &amp; MSAT
           </div>
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -248,8 +278,13 @@ export default function App() {
                 }`}
               >
                 <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-teal-400' : 'text-slate-400'}`} />
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-semibold">{item.label}</div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 truncate text-xs font-semibold">
+                    <span>{item.label}</span>
+                    {item.liveDot && (
+                      <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-teal-500" />
+                    )}
+                  </div>
                   <div className={`truncate text-[10px] ${active ? 'text-slate-300' : 'text-slate-400'}`}>
                     {item.subtitle}
                   </div>
@@ -263,22 +298,22 @@ export default function App() {
         <div className="m-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Upstream · 100 m³
+              Upstream · 4 × 100 m³
             </span>
-            <span className="inline-flex h-2 w-2 rounded-full bg-teal-600" />
+            <span className="inline-flex h-2 w-2 animate-pulse rounded-full bg-teal-600" />
           </div>
           <div className="mt-1 font-semibold text-slate-900">P. chrysogenum Fed-Batch</div>
           <div className="mt-2 space-y-1 text-[11px] text-slate-600 tabular-nums">
             <div className="flex justify-between">
-              <span>Campaign Lots</span>
-              <strong className="font-mono text-slate-900">{overview.dataset.totalBatches}</strong>
+              <span>Reference Library</span>
+              <strong className="font-mono text-slate-900">{overview.dataset.totalBatches} lots</strong>
             </div>
             <div className="flex justify-between">
               <span>Raman PAT RFT</span>
               <strong className="font-mono text-teal-700">{ramanInSpec.toFixed(0)}%</strong>
             </div>
             <div className="flex justify-between">
-              <span>QA Deviations</span>
+              <span>Historical Faults</span>
               <strong className="font-mono text-rose-600">{devCount}</strong>
             </div>
           </div>
@@ -331,7 +366,6 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Global Command Header (Deduplicated: Batch Picker & Exports Here) */}
         <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-md sm:px-6">
           <div className="flex items-center gap-3">
             <button
@@ -346,7 +380,7 @@ export default function App() {
                 {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
               </h1>
               <p className="hidden text-[11px] text-slate-500 sm:block">
-                IndPenSim V3.1 · 100,000 L Fermentation Suite ·{' '}
+                IndPenSim V3.1 · 100,000 L Upstream Suite ·{' '}
                 {overview.dataset.totalRawSamples.toLocaleString()} Sensor Records
               </p>
             </div>
@@ -392,6 +426,14 @@ export default function App() {
         </header>
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-5">
+          {activeTab === 'live' && (
+            <LivePlantFloorView
+              user={user}
+              onWatchLiveTwin={handleWatchLiveTwin}
+              onInspectGolden={(code) => handleInvestigateBatch(code)}
+            />
+          )}
+
           {activeTab === 'overview' && (
             <CampaignOverviewView
               overview={overview}
@@ -412,6 +454,7 @@ export default function App() {
               activeBatch={activeBatch}
               selectedCode={selectedCode}
               isLoadingBatch={isLoadingBatch}
+              liveHourTarget={liveHourTarget}
               onOpenVariableInMonitor={(varKey, jump) =>
                 handleInvestigateBatch(selectedCode, { variable: varKey, jumpToOnset: jump })
               }

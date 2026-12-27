@@ -38,6 +38,7 @@ interface Props {
   activeBatch: BatchDetailPayload | null;
   selectedCode: string;
   isLoadingBatch: boolean;
+  liveHourTarget?: number | null;
   onOpenVariableInMonitor: (varKey: string, jumpToOnset?: boolean) => void;
   onJumpToMspc: () => void;
 }
@@ -327,6 +328,7 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
   activeBatch,
   selectedCode,
   isLoadingBatch,
+  liveHourTarget,
   onOpenVariableInMonitor,
   onJumpToMspc,
 }) => {
@@ -359,11 +361,19 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
     setReplayIndex(bestIdx);
   };
 
-  // Auto-focus peak fault hour & top root-cause sensor when switching to a faulted batch
+  // Auto-focus liveHourTarget (from Live Plant Floor) or peak fault hour when switching batch
   useEffect(() => {
     if (!activeBatch || seriesLen === 0) return;
     setIsPlaying(false);
     const meta = activeBatch.meta;
+    if (typeof liveHourTarget === 'number' && liveHourTarget >= 0) {
+      jumpToHour(liveHourTarget);
+      const topVar = meta.faultActive ? meta.contributors[0]?.variable : 'penicillin';
+      if (topVar && SENSOR_SPECS.some((s) => s.varKey === topVar)) {
+        setSelectedSensorId(topVar);
+      }
+      return;
+    }
     if (meta.faultActive) {
       const targetH = meta.peakAnomalyTimeH ?? (meta.faultWindow ? meta.faultWindow[0] + 10 : meta.durationH);
       jumpToHour(targetH);
@@ -376,7 +386,7 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
       setSelectedSensorId('penicillin');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedCode, seriesLen]);
+  }, [selectedCode, seriesLen, liveHourTarget]);
 
   // Replay loop
   useEffect(() => {

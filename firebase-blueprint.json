@@ -1,0 +1,141 @@
+{
+  "entities": {
+    "PlantReactor": {
+      "title": "Plant Reactor Live State",
+      "description": "Server-managed live telemetry, batch progression, and lifecycle state for a 100,000 L bioreactor in the 24/7 plant suite.",
+      "type": "object",
+      "properties": {
+        "reactorId": { "type": "string", "maxLength": 16, "pattern": "^R-201[A-D]$" },
+        "lineName": { "type": "string", "maxLength": 64 },
+        "controlMode": { "type": "string", "maxLength": 48 },
+        "runNumber": { "type": "number" },
+        "runId": { "type": "string", "maxLength": 64 },
+        "batchCode": { "type": "string", "maxLength": 8 },
+        "lifecycleState": { "type": "string", "maxLength": 24 },
+        "phase": { "type": "string", "maxLength": 48 },
+        "startedAtMs": { "type": "number" },
+        "cipEndsAtMs": { "type": "number" },
+        "durationH": { "type": "number" },
+        "simHour": { "type": "number" },
+        "progressPct": { "type": "number" },
+        "liveTiterGL": { "type": "number" },
+        "liveTempC": { "type": "number" },
+        "livePh": { "type": "number" },
+        "liveDoMgL": { "type": "number" },
+        "liveVolumeL": { "type": "number" },
+        "liveAeration": { "type": "number" },
+        "liveSugarFeed": { "type": "number" },
+        "liveT2": { "type": "number" },
+        "liveSpe": { "type": "number" },
+        "severity": { "type": "string", "maxLength": 16 },
+        "activeFaultLabel": { "type": "string", "maxLength": 160 },
+        "lastSyncedAtMs": { "type": "number" }
+      },
+      "required": [
+        "reactorId",
+        "lineName",
+        "runNumber",
+        "runId",
+        "batchCode",
+        "lifecycleState",
+        "startedAtMs",
+        "durationH",
+        "lastSyncedAtMs"
+      ]
+    },
+    "CompletedBatch": {
+      "title": "Completed Plant Batch Record",
+      "description": "Server-archived summary record for a completed fermentation run in the 24/7 shift historian.",
+      "type": "object",
+      "properties": {
+        "runId": { "type": "string", "maxLength": 64 },
+        "reactorId": { "type": "string", "maxLength": 16 },
+        "batchCode": { "type": "string", "maxLength": 8 },
+        "controlStrategy": { "type": "string", "maxLength": 48 },
+        "startedAtMs": { "type": "number" },
+        "completedAtMs": { "type": "number" },
+        "durationH": { "type": "number" },
+        "finalTiterGL": { "type": "number" },
+        "totalPenicillinKg": { "type": "number" },
+        "maxT2": { "type": "number" },
+        "maxSpe": { "type": "number" },
+        "status": { "type": "string", "maxLength": 24 },
+        "diagnosticLabel": { "type": "string", "maxLength": 180 }
+      },
+      "required": [
+        "runId",
+        "reactorId",
+        "batchCode",
+        "startedAtMs",
+        "completedAtMs",
+        "finalTiterGL",
+        "totalPenicillinKg",
+        "status"
+      ]
+    },
+    "PlantAlarm": {
+      "title": "Plant Alarm Event",
+      "description": "Server-logged ±3σ or PCA T2/SPE process excursion event with operator acknowledgement metadata.",
+      "type": "object",
+      "properties": {
+        "alarmId": { "type": "string", "maxLength": 80 },
+        "reactorId": { "type": "string", "maxLength": 16 },
+        "runId": { "type": "string", "maxLength": 64 },
+        "batchCode": { "type": "string", "maxLength": 8 },
+        "simHour": { "type": "number" },
+        "severity": { "type": "string", "maxLength": 16 },
+        "message": { "type": "string", "maxLength": 220 },
+        "primaryDriver": { "type": "string", "maxLength": 64 },
+        "createdAtMs": { "type": "number" },
+        "acknowledged": { "type": "boolean" },
+        "acknowledgedByUid": { "type": "string", "maxLength": 128 },
+        "acknowledgedByName": { "type": "string", "maxLength": 80 },
+        "acknowledgedAtMs": { "type": "number" },
+        "ackNote": { "type": "string", "maxLength": 300 }
+      },
+      "required": [
+        "alarmId",
+        "reactorId",
+        "runId",
+        "batchCode",
+        "severity",
+        "message",
+        "createdAtMs",
+        "acknowledged"
+      ]
+    },
+    "ShiftNote": {
+      "title": "Operator Shift Handover & QA Note",
+      "description": "Authenticated operator QA disposition or shift handover logbook entry owned by the signing-in engineer.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "reactorId": { "type": "string", "maxLength": 16, "pattern": "^(R-201[A-D]|SUITE)$" },
+        "batchCode": { "type": "string", "maxLength": 16 },
+        "category": { "type": "string", "maxLength": 24, "pattern": "^(QA Hold|Handover|CAPA|Maintenance)$" },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAtMs": { "type": "number" }
+      },
+      "required": ["ownerId", "authorName", "reactorId", "category", "note", "createdAtMs"]
+    }
+  },
+  "firestore": {
+    "/plant_reactors/{reactorId}": {
+      "schema": "PlantReactor",
+      "description": "Server-managed live telemetry state for each of the 4 bioreactors (R-201A..D)."
+    },
+    "/completed_batches/{runId}": {
+      "schema": "CompletedBatch",
+      "description": "Server-archived completed fermentation runs across the 24/7 plant schedule."
+    },
+    "/plant_alarms/{alarmId}": {
+      "schema": "PlantAlarm",
+      "description": "Server-logged process excursion alarms with authenticated operator acknowledgement."
+    },
+    "/shift_notes/{noteId}": {
+      "schema": "ShiftNote",
+      "description": "Per-user authenticated operator shift handover and QA disposition logbook notes."
+    }
+  }
+}
