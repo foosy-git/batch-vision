@@ -39,6 +39,54 @@ input[type='range'].replay-slider::-webkit-slider-thumb:hover {
   transform: scale(1.12);
 }
 
+/* Transparent overlay slider for 3-zone Digital Twin timeline (Historized / Real-Time / Predicted) */
+input[type='range'].twin-scrubber {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 22px;
+  background: transparent;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type='range'].twin-scrubber::-webkit-slider-runnable-track {
+  height: 22px;
+  background: transparent;
+}
+
+input[type='range'].twin-scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border-radius: 9999px;
+  background: var(--thumb-color, #0f766e);
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.35);
+  cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.15s ease;
+}
+
+input[type='range'].twin-scrubber::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+input[type='range'].twin-scrubber::-moz-range-track {
+  height: 22px;
+  background: transparent;
+}
+
+input[type='range'].twin-scrubber::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: var(--thumb-color, #0f766e);
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.35);
+  cursor: pointer;
+}
+
 /* Subtle scrollbar */
 ::-webkit-scrollbar {
   width: 7px;

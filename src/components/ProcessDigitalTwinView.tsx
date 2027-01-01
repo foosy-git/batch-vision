@@ -8,6 +8,7 @@ import {
   YAxis,
   ReferenceLine,
   ReferenceArea,
+  ReferenceDot,
   Tooltip,
 } from 'recharts';
 import {
@@ -22,6 +23,9 @@ import {
   Layers,
   Info,
   Activity,
+  History,
+  Radio,
+  Sparkles,
 } from 'lucide-react';
 import type {
   BatchDetailPayload,
@@ -412,10 +416,82 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
     return () => window.clearInterval(id);
   }, [isPlaying, speed, seriesLen]);
 
-  const currentPoint =
+  // Match the active live bioreactor if viewing a currently running batch
+  const matchedLiveReactor = useMemo(() => {
+    if (!activeBatch) return null;
+    if (liveContext) {
+      const byId = liveReactors.find((r) => r.reactorId === liveContext.reactorId);
+      if (byId && byId.lifecycleState !== 'CIP_SIP') return byId;
+    }
+    const byBatch = liveReactors.find(
+      (r) =>
+        r.lifecycleState !== 'CIP_SIP' &&
+        (r.batchCode === activeBatch.meta.batchCode ||
+          (activeBatch.meta.liveBatchId && r.liveBatchId === activeBatch.meta.liveBatchId))
+    );
+    return byBatch ?? null;
+  }, [activeBatch, liveContext, liveReactors]);
+
+  const isLiveRunningBatch = Boolean(
+    matchedLiveReactor && matchedLiveReactor.lifecycleState !== 'CIP_SIP'
+  );
+  const liveNowHour = isLiveRunningBatch
+    ? matchedLiveReactor!.simHour
+    : liveContext && liveContext.lifecycleState !== 'CIP_SIP'
+    ? liveContext.simHour
+    : null;
+
+  const liveNowIndex = useMemo(() => {
+    if (!activeBatch || activeBatch.series.length === 0 || liveNowHour === null) return null;
+    let bestIdx = 0;
+    let bestDiff = Infinity;
+    activeBatch.series.forEach((pt, idx) => {
+      const d = Math.abs(pt.timeH - liveNowHour);
+      if (d < bestDiff) {
+        bestDiff = d;
+        bestIdx = idx;
+      }
+    });
+    return bestIdx;
+  }, [activeBatch, liveNowHour]);
+
+  const clampedReplayIndex =
     activeBatch && activeBatch.series.length > 0
-      ? activeBatch.series[Math.min(replayIndex, activeBatch.series.length - 1)]
+      ? Math.max(0, Math.min(replayIndex, activeBatch.series.length - 1))
+      : 0;
+
+  type TemporalMode = 'realtime' | 'historized' | 'predicted';
+  const temporalMode: TemporalMode = useMemo(() => {
+    if (!isLiveRunningBatch || liveNowIndex === null) return 'historized';
+    if (clampedReplayIndex === liveNowIndex) return 'realtime';
+    return clampedReplayIndex < liveNowIndex ? 'historized' : 'predicted';
+  }, [isLiveRunningBatch, liveNowIndex, clampedReplayIndex]);
+
+  const rawCurrentPoint =
+    activeBatch && activeBatch.series.length > 0
+      ? activeBatch.series[clampedReplayIndex]
       : null;
+
+  // Overlay exact real-time SCADA values when cursor is anchored at Live NOW
+  const currentPoint = useMemo(() => {
+    if (!rawCurrentPoint) return null;
+    if (temporalMode === 'realtime' && matchedLiveReactor) {
+      return {
+        ...rawCurrentPoint,
+        penicillin: matchedLiveReactor.liveTiterGL,
+        tempC: matchedLiveReactor.liveTempC,
+        ph: matchedLiveReactor.livePh,
+        do2: matchedLiveReactor.liveDoMgL,
+        volume: matchedLiveReactor.liveVolumeL,
+        aeration: matchedLiveReactor.liveAeration,
+        sugarFeed: matchedLiveReactor.liveSugarFeed,
+      };
+    }
+    return rawCurrentPoint;
+  }, [rawCurrentPoint, temporalMode, matchedLiveReactor]);
+
+  const liveNowPoint =
+    activeBatch && liveNowIndex !== null ? activeBatch.series[liveNowIndex] ?? null : null;
 
   const envSlices = envelope.ramanPat;
   const currentEnv = useMemo(() => {
@@ -477,6 +553,7 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
     severity: 'normal' as const,
   };
 
+  // Split inspector trajectory cleanly into Actual Historized vs. Predicted Future (meeting seamlessly at Live NOW)
   const inspectorSeries = useMemo(() => {
     if (!activeBatch) return [];
     const envByTime = new Map<number, EnvelopeSlice>();
@@ -484,16 +561,46 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
     const key = selectedSpec.varKey;
     const clampLow = (v: number) => (NON_NEGATIVE.has(key) ? Math.max(0, v) : v);
 
-    return activeBatch.series.map((pt) => {
+    return activeBatch.series.map((pt, idx) => {
       const st = envByTime.get(pt.timeH)?.[key] as EnvelopeVarStats | undefined;
+      let val = (pt[key] as number | null) ?? null;
+
+      // Pin exact real-time SCADA reading at the Live NOW node
+      if (isLiveRunningBatch && liveNowIndex === idx && matchedLiveReactor) {
+        if (key === 'penicillin') val = matchedLiveReactor.liveTiterGL;
+        else if (key === 'tempC') val = matchedLiveReactor.liveTempC;
+        else if (key === 'ph') val = matchedLiveReactor.livePh;
+        else if (key === 'do2') val = matchedLiveReactor.liveDoMgL;
+        else if (key === 'volume') val = matchedLiveReactor.liveVolumeL;
+        else if (key === 'aeration') val = matchedLiveReactor.liveAeration;
+        else if (key === 'sugarFeed') val = matchedLiveReactor.liveSugarFeed;
+      }
+
+      const isActual = !isLiveRunningBatch || liveNowIndex === null || idx <= liveNowIndex;
+      const isPredicted = isLiveRunningBatch && liveNowIndex !== null && idx >= liveNowIndex;
+      const zone: TemporalMode =
+        !isLiveRunningBatch || liveNowIndex === null
+          ? 'historized'
+          : idx === liveNowIndex
+          ? 'realtime'
+          : idx < liveNowIndex
+          ? 'historized'
+          : 'predicted';
+
       return {
         timeH: pt.timeH,
-        val: (pt[key] as number | null) ?? null,
+        val,
+        actualVal: isActual ? val : null,
+        predictedVal: isPredicted ? val : null,
+        zone,
         mean: st ? st.mean : null,
         band3: st ? [clampLow(st.lcl3), st.ucl3] : null,
       };
     });
-  }, [activeBatch, envSlices, selectedSpec.varKey]);
+  }, [activeBatch, envSlices, selectedSpec.varKey, isLiveRunningBatch, liveNowIndex, matchedLiveReactor]);
+
+  const liveNowSeriesEntry =
+    liveNowIndex !== null && inspectorSeries[liveNowIndex] ? inspectorSeries[liveNowIndex] : null;
 
   if (!activeBatch || !currentPoint || !advice) {
     return (
@@ -555,13 +662,15 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
     sev === 'alarm' ? '#e11d48' : sev === 'warn' ? '#d97706' : nominal;
 
   // Clean 2-row callout: Row 1 = TAG · ShortName | Row 2 = Value Unit + right-aligned Z-score
-  // Guarantees zero overlap and zero mid-word truncation across every OS font!
+  // Visually differentiates Real-Time (emerald live dot), Historized (solid), and Predicted Future (dashed indigo + EST)
   const renderCallout = (id: string, x: number, y: number, width = 128) => {
     const spec = SENSOR_SPECS.find((s) => s.id === id);
     if (!spec) return null;
     const st = sensorStates[id];
     const selected = selectedSensorId === id;
     const dimmed = !isVisibleByLayer(spec);
+    const isPred = temporalMode === 'predicted';
+    const isRt = temporalMode === 'realtime';
     const valStr =
       st?.val !== null && st?.val !== undefined
         ? id === 'volume'
@@ -569,6 +678,32 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
           : st.val.toFixed(spec.digits)
         : '—';
     const unitStr = id === 'volume' ? 'L' : spec.unit;
+
+    const cardFill =
+      st?.severity === 'alarm'
+        ? '#fff1f2'
+        : st?.severity === 'warn'
+        ? '#fffbeb'
+        : isPred
+        ? selected
+          ? '#e0e7ff'
+          : '#eef2ff'
+        : selected
+        ? '#f0fdfa'
+        : '#ffffff';
+
+    const cardStroke =
+      st?.severity === 'alarm'
+        ? '#e11d48'
+        : st?.severity === 'warn'
+        ? '#d97706'
+        : isPred
+        ? selected
+          ? '#4338ca'
+          : '#818cf8'
+        : selected
+        ? '#0f766e'
+        : '#cbd5e1';
 
     return (
       <g
@@ -597,34 +732,59 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
           width={width}
           height={44}
           rx={8}
-          fill={severityBg(st?.severity ?? 'normal', selected)}
-          stroke={severityStroke(st?.severity ?? 'normal', selected)}
+          fill={cardFill}
+          stroke={cardStroke}
           strokeWidth={selected ? 2 : 1.25}
+          strokeDasharray={isPred ? '4 2.5' : undefined}
           filter="url(#cardShadow)"
         />
-        {/* Row 1: Tag + Clean Short Name */}
+        {/* Row 1: Tag + Clean Short Name (+ live emerald dot or EST badge) */}
         <text
           x={8}
           y={15}
           fontSize={8.5}
           fontWeight={700}
           fontFamily="JetBrains Mono, monospace"
-          fill={st?.severity === 'alarm' ? '#be123c' : '#64748b'}
+          fill={st?.severity === 'alarm' ? '#be123c' : isPred ? '#4338ca' : '#64748b'}
         >
           {spec.tag}
-          <tspan fontFamily="Inter, sans-serif" fontWeight={600} fill="#475569">
+          <tspan fontFamily="Inter, sans-serif" fontWeight={600} fill={isPred ? '#4f46e5' : '#475569'}>
             {' '}
             · {spec.shortName}
           </tspan>
         </text>
-        {/* Row 2: Live Value (Left) + Z-score badge (Right) */}
+        {isRt && st?.severity === 'normal' && (
+          <circle cx={width - 8} cy={11} r={2.8} fill="#059669" />
+        )}
+        {isPred && (
+          <text
+            x={width - 7}
+            y={14.5}
+            textAnchor="end"
+            fontSize={7}
+            fontWeight={800}
+            fontFamily="JetBrains Mono, monospace"
+            fill="#4f46e5"
+          >
+            EST
+          </text>
+        )}
+        {/* Row 2: Value (Left) + Z-score badge (Right) */}
         <text
           x={8}
           y={34}
           fontSize={12}
           fontWeight={700}
           fontFamily="JetBrains Mono, monospace"
-          fill={severityText(st?.severity ?? 'normal')}
+          fill={
+            st?.severity === 'alarm'
+              ? '#be123c'
+              : st?.severity === 'warn'
+              ? '#b45309'
+              : isPred
+              ? '#312e81'
+              : '#0f172a'
+          }
         >
           {valStr}
           <tspan fontSize={8.5} fontWeight={500} fill="#64748b">
@@ -644,6 +804,8 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
               ? '#e11d48'
               : st?.severity === 'warn'
               ? '#d97706'
+              : isPred
+              ? '#4f46e5'
               : '#0f766e'
           }
         >
@@ -660,39 +822,70 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
     setIsPlaying((p) => !p);
   };
 
+  const snapToRealTime = () => {
+    if (liveNowIndex !== null) {
+      setIsPlaying(false);
+      setReplayIndex(liveNowIndex);
+    }
+  };
+
   const peakFaultHour = meta.peakAnomalyTimeH ?? advice.onsetHour;
-  const activeVesselLabel = liveContext ? liveContext.reactorId : 'R-201';
-  const activeBatchLabel = liveContext ? liveContext.liveBatchId : meta.batchCode;
-  const isLiveMode = Boolean(liveContext);
+  const activeVesselLabel = matchedLiveReactor
+    ? matchedLiveReactor.reactorId
+    : liveContext
+    ? liveContext.reactorId
+    : 'R-201';
+  const activeBatchLabel = matchedLiveReactor
+    ? matchedLiveReactor.liveBatchId
+    : liveContext
+    ? liveContext.liveBatchId
+    : meta.liveBatchId || meta.batchCode;
+  const isLiveMode = Boolean(liveContext || matchedLiveReactor);
+
+  const maxIdx = Math.max(1, seriesLen - 1);
+  const liveNowPct =
+    isLiveRunningBatch && liveNowIndex !== null
+      ? Math.max(0, Math.min(100, (liveNowIndex / maxIdx) * 100))
+      : 100;
+  const cursorPct = Math.max(0, Math.min(100, (clampedReplayIndex / maxIdx) * 100));
+  const deltaFromNowH = liveNowHour !== null ? currentPoint.timeH - liveNowHour : 0;
+
+  const thumbColor =
+    temporalMode === 'realtime'
+      ? '#059669'
+      : temporalMode === 'predicted'
+      ? '#4f46e5'
+      : '#0f766e';
 
   return (
     <div className={`space-y-3.5 transition-opacity ${isLoadingBatch ? 'opacity-65' : 'opacity-100'}`}>
       {/* 0. Active Batch Identity & Live Suite Vessel Switcher Banner */}
       <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2.5">
-          {isLiveMode && liveContext ? (
+          {isLiveMode && (matchedLiveReactor || liveContext) ? (
             <>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-teal-800 ring-1 ring-teal-200">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-teal-600" />
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-800 ring-1 ring-emerald-200">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-600" />
                 Live Batch
               </span>
               <span className="rounded-md bg-slate-900 px-2.5 py-0.5 font-mono text-xs font-bold text-teal-300">
-                {liveContext.liveBatchId}
+                {meta.batchCode} · {activeBatchLabel}
               </span>
               <span className="text-xs font-bold text-slate-900">
-                {liveContext.reactorId} · {liveContext.lineName}
+                {activeVesselLabel} · {matchedLiveReactor?.lineName ?? liveContext?.lineName}
               </span>
               <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
-                Profile {meta.batchCode} · {liveContext.controlMode}
+                {matchedLiveReactor?.controlMode ?? liveContext?.controlMode}
               </span>
             </>
           ) : (
             <>
               <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700">
-                Reference Batch
+                Completed Historized Batch
               </span>
               <span className="rounded-md bg-slate-900 px-2.5 py-0.5 font-mono text-xs font-bold text-white">
                 {meta.batchCode}
+                {meta.liveBatchId ? ` · ${meta.liveBatchId}` : ''}
               </span>
               <span className="text-xs font-semibold text-slate-700">
                 {meta.controlStrategy} · {meta.status}
@@ -707,7 +900,7 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
               Live Vessels:
             </span>
             {liveReactors.map((lr) => {
-              const isSelectedVessel = liveContext?.reactorId === lr.reactorId;
+              const isSelectedVessel = activeVesselLabel === lr.reactorId && isLiveMode;
               const isCip = lr.lifecycleState === 'CIP_SIP';
               return (
                 <button
@@ -717,7 +910,7 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
                   title={
                     isCip
                       ? `${lr.reactorId} is currently in 12h CIP/SIP turnaround`
-                      : `Inspect ${lr.liveBatchId} on ${lr.reactorId}`
+                      : `Inspect ${lr.batchCode} (${lr.liveBatchId}) on ${lr.reactorId}`
                   }
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                     isSelectedVessel
@@ -731,12 +924,12 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
                         ? 'bg-rose-600'
                         : isCip
                         ? 'bg-slate-400'
-                        : 'bg-teal-600'
+                        : 'bg-emerald-600'
                     }`}
                   />
                   <span>{lr.reactorId}</span>
                   <span className="hidden text-[10px] text-slate-500 sm:inline">
-                    {isCip ? 'CIP/SIP' : lr.liveBatchId}
+                    {isCip ? 'CIP/SIP' : lr.batchCode}
                   </span>
                 </button>
               );
@@ -745,104 +938,270 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
         )}
       </div>
 
-      {/* 1. Digital Twin Replay & Layer Control Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={handleTogglePlay}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-700"
-          >
-            {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            {isPlaying ? 'Pause' : replayIndex >= seriesLen - 1 ? 'Replay Twin' : 'Resume'}
-          </button>
-          <button
-            onClick={() => {
-              setIsPlaying(false);
-              setReplayIndex(0);
-            }}
-            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 transition hover:bg-slate-100"
-            title="Reset to t = 0 h"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-          <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
-            {[1, 3, 8].map((s) => (
-              <button
-                key={s}
-                onClick={() => setSpeed(s)}
-                className={`rounded-md px-2 py-0.5 font-mono transition ${
-                  speed === s ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                {s}×
-              </button>
-            ))}
-          </div>
-
-          {peakFaultHour !== null && meta.faultActive && (
+      {/* 1. Digital Twin 3-Zone Temporal Timeline & Replay Control Bar */}
+      <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        {/* Top Row: Playback, Snap-to-Real-Time, Fault Jump, and Sensor Layer Filters */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={() => jumpToHour(peakFaultHour)}
-              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+              onClick={handleTogglePlay}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-700"
             >
-              <Crosshair className="h-3.5 w-3.5" />
-              Peak Fault ({peakFaultHour.toFixed(0)}h)
+              {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+              {isPlaying ? 'Pause' : clampedReplayIndex >= seriesLen - 1 ? 'Replay Twin' : 'Resume'}
             </button>
-          )}
-        </div>
+            <button
+              onClick={() => {
+                setIsPlaying(false);
+                setReplayIndex(0);
+              }}
+              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 transition hover:bg-slate-100"
+              title="Reset to t = 0 h (Start of Batch)"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
+              {[1, 3, 8].map((s) => (
+                <button
+                  key={s}
+                  onClick={() => setSpeed(s)}
+                  className={`rounded-md px-2 py-0.5 font-mono transition ${
+                    speed === s ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {s}×
+                </button>
+              ))}
+            </div>
 
-        <div className="flex min-w-[160px] flex-1 items-center gap-2.5">
-          <input
-            type="range"
-            min={0}
-            max={Math.max(0, seriesLen - 1)}
-            value={Math.min(replayIndex, Math.max(0, seriesLen - 1))}
-            onChange={(e) => {
-              setIsPlaying(false);
-              setReplayIndex(Number(e.target.value));
-            }}
-            className="replay-slider w-full"
-            aria-label="Digital twin time scrubber"
-          />
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-100 px-2 py-1 font-mono text-[11px] font-semibold text-slate-800 tabular-nums">
-            <Clock className="h-3 w-3 text-slate-500" />
-            {currentPoint.timeH.toFixed(0)}h / {meta.durationH.toFixed(0)}h
-          </span>
-        </div>
-
-        {/* Layer Focus Pills */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
-            <Layers className="ml-1.5 h-3 w-3 text-slate-400" />
-            {(
-              [
-                { id: 'all', label: 'All Sensors' },
-                { id: 'alarms', label: `Alarms (${alarmCountNow + warnCountNow})` },
-                { id: 'cpp', label: 'CPPs' },
-                { id: 'pat', label: 'PAT / CQA' },
-              ] as { id: LayerMode; label: string }[]
-            ).map((opt) => (
+            {isLiveRunningBatch && liveNowHour !== null && (
               <button
-                key={opt.id}
-                onClick={() => setLayer(opt.id)}
-                className={`rounded-md px-2 py-1 transition ${
-                  layer === opt.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                onClick={snapToRealTime}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                  temporalMode === 'realtime'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                 }`}
+                title="Jump directly to current Real-Time bioreactor timestamp"
               >
-                {opt.label}
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    temporalMode === 'realtime' ? 'animate-pulse bg-white' : 'animate-pulse bg-emerald-600'
+                  }`}
+                />
+                {temporalMode === 'realtime'
+                  ? `Real-Time Now (${liveNowHour.toFixed(1)}h)`
+                  : `Snap to Real-Time (${liveNowHour.toFixed(1)}h)`}
               </button>
-            ))}
+            )}
+
+            {peakFaultHour !== null && meta.faultActive && (
+              <button
+                onClick={() => jumpToHour(peakFaultHour)}
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+              >
+                <Crosshair className="h-3.5 w-3.5" />
+                Peak Fault ({peakFaultHour.toFixed(0)}h)
+              </button>
+            )}
           </div>
 
-          <button
-            onClick={() => setShowStepGuides((v) => !v)}
-            className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
-              showStepGuides
-                ? 'border-teal-600 bg-teal-50 text-teal-900'
-                : 'border-slate-200 bg-white text-slate-600'
-            }`}
-          >
-            Steps
-          </button>
+          {/* Layer Focus Pills */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
+              <Layers className="ml-1.5 h-3 w-3 text-slate-400" />
+              {(
+                [
+                  { id: 'all', label: 'All Sensors' },
+                  { id: 'alarms', label: `Alarms (${alarmCountNow + warnCountNow})` },
+                  { id: 'cpp', label: 'CPPs' },
+                  { id: 'pat', label: 'PAT / CQA' },
+                ] as { id: LayerMode; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  onClick={() => setLayer(opt.id)}
+                  className={`rounded-md px-2 py-1 transition ${
+                    layer === opt.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={() => setShowStepGuides((v) => !v)}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                showStepGuides
+                  ? 'border-teal-600 bg-teal-50 text-teal-900'
+                  : 'border-slate-200 bg-white text-slate-600'
+              }`}
+            >
+              Steps
+            </button>
+          </div>
+        </div>
+
+        {/* Bottom Row: Segmented 3-Zone Timeline Track (Actual Historized | Real-Time NOW | Predicted Future) */}
+        <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2">
+          <div className="relative flex items-center py-2">
+            {/* Multi-zone visual background track */}
+            <div className="pointer-events-none relative h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+              {/* Zone A: Actual Historized Data (0h -> liveNowHour, or 100% for completed runs) */}
+              <div
+                className="absolute bottom-0 left-0 top-0 bg-teal-700/85"
+                style={{ width: `${liveNowPct}%` }}
+              />
+              {/* Subtle highlight up to cursor when inside Historized segment */}
+              {cursorPct <= liveNowPct && (
+                <div
+                  className="absolute bottom-0 left-0 top-0 bg-teal-900/35"
+                  style={{ width: `${cursorPct}%` }}
+                />
+              )}
+              {/* Zone C: Predicted Future Forecast (liveNowHour -> End) with diagonal indigo stripes */}
+              {isLiveRunningBatch && liveNowPct < 100 && (
+                <div
+                  className="absolute bottom-0 top-0 border-l border-emerald-700"
+                  style={{
+                    left: `${liveNowPct}%`,
+                    width: `${100 - liveNowPct}%`,
+                    backgroundImage:
+                      'repeating-linear-gradient(135deg, #c7d2fe 0px, #c7d2fe 5px, #eef2ff 5px, #eef2ff 10px)',
+                  }}
+                />
+              )}
+            </div>
+
+            {/* Zone B: Real-Time NOW Anchor Pin */}
+            {isLiveRunningBatch && liveNowHour !== null && (
+              <div
+                className="pointer-events-none absolute top-0 bottom-0 z-10 flex flex-col items-center justify-center"
+                style={{ left: `${liveNowPct}%`, transform: 'translateX(-50%)' }}
+              >
+                <div className="h-5 w-0.5 rounded-full bg-emerald-600 shadow-sm" />
+                <span className="absolute -top-2.5 rounded bg-emerald-600 px-1 py-0.2 font-mono text-[8px] font-bold tracking-wider text-white shadow-sm">
+                  NOW
+                </span>
+              </div>
+            )}
+
+            {/* Interactive Transparent Range Slider Overlay */}
+            <input
+              type="range"
+              min={0}
+              max={Math.max(0, seriesLen - 1)}
+              value={clampedReplayIndex}
+              onChange={(e) => {
+                setIsPlaying(false);
+                setReplayIndex(Number(e.target.value));
+              }}
+              style={{ ['--thumb-color' as string]: thumbColor }}
+              className="twin-scrubber absolute inset-x-0 z-20 w-full"
+              aria-label="Digital twin time scrubber"
+            />
+          </div>
+
+          {/* Interactive 3-Zone Legend + Current Cursor State Badge */}
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-3 text-[10px] font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPlaying(false);
+                  const targetIdx =
+                    isLiveRunningBatch && liveNowIndex !== null
+                      ? Math.max(0, Math.floor(liveNowIndex / 2))
+                      : Math.floor(maxIdx / 2);
+                  setReplayIndex(targetIdx);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition ${
+                  temporalMode === 'historized'
+                    ? 'bg-teal-100/80 text-teal-950 ring-1 ring-teal-300'
+                    : 'text-slate-600 hover:bg-slate-200/70'
+                }`}
+              >
+                <span className="h-2 w-4 rounded-sm bg-teal-700" />
+                <span>
+                  Actual Historized (0h–
+                  {isLiveRunningBatch && liveNowHour !== null
+                    ? `${liveNowHour.toFixed(1)}h`
+                    : `${meta.durationH.toFixed(0)}h`}
+                  )
+                </span>
+              </button>
+
+              {isLiveRunningBatch && liveNowHour !== null && (
+                <>
+                  <button
+                    type="button"
+                    onClick={snapToRealTime}
+                    className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition ${
+                      temporalMode === 'realtime'
+                        ? 'bg-emerald-100 text-emerald-950 ring-1 ring-emerald-300'
+                        : 'text-emerald-800 hover:bg-emerald-50'
+                    }`}
+                  >
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-600" />
+                    <span>Real-Time Now ({liveNowHour.toFixed(1)}h)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (liveNowIndex === null) return;
+                      setIsPlaying(false);
+                      const futureIdx = Math.min(
+                        maxIdx,
+                        liveNowIndex + Math.max(1, Math.round((maxIdx - liveNowIndex) * 0.55))
+                      );
+                      setReplayIndex(futureIdx);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition ${
+                      temporalMode === 'predicted'
+                        ? 'bg-indigo-100 text-indigo-950 ring-1 ring-indigo-300'
+                        : 'text-indigo-700 hover:bg-indigo-50'
+                    }`}
+                  >
+                    <span
+                      className="h-2 w-4 rounded-sm border border-indigo-400"
+                      style={{
+                        backgroundImage:
+                          'repeating-linear-gradient(135deg, #a5b4fc 0px, #a5b4fc 3px, #eef2ff 3px, #eef2ff 6px)',
+                      }}
+                    />
+                    <span>
+                      Predicted Future ({liveNowHour.toFixed(1)}h–{meta.durationH.toFixed(0)}h)
+                    </span>
+                  </button>
+                </>
+              )}
+            </div>
+
+            {/* Active Temporal Readout Pill */}
+            <div className="flex items-center gap-1.5">
+              {temporalMode === 'realtime' ? (
+                <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums shadow-sm">
+                  <Radio className="h-3 w-3 animate-pulse" />
+                  REAL-TIME · t = {liveNowHour?.toFixed(1)}h / {meta.durationH.toFixed(0)}h
+                </span>
+              ) : temporalMode === 'predicted' ? (
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-indigo-500 bg-indigo-50 px-2.5 py-0.5 font-mono text-[11px] font-bold text-indigo-900 tabular-nums">
+                  <Sparkles className="h-3 w-3 text-indigo-600" />
+                  PREDICTED · t = {currentPoint.timeH.toFixed(0)}h (+{Math.max(0, deltaFromNowH).toFixed(0)}h ahead)
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-md bg-teal-50 px-2.5 py-0.5 font-mono text-[11px] font-bold text-teal-900 ring-1 ring-teal-200 tabular-nums">
+                  <History className="h-3 w-3 text-teal-700" />
+                  HISTORIZED · t = {currentPoint.timeH.toFixed(0)}h
+                  {isLiveRunningBatch && liveNowHour !== null
+                    ? ` (${deltaFromNowH.toFixed(0)}h ago)`
+                    : ` / ${meta.durationH.toFixed(0)}h`}
+                </span>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -878,6 +1237,32 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
               </span>
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  temporalMode === 'realtime'
+                    ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
+                    : temporalMode === 'predicted'
+                    ? 'border border-dashed border-indigo-400 bg-indigo-50 text-indigo-800'
+                    : 'bg-slate-100 text-slate-700 ring-1 ring-slate-200'
+                }`}
+              >
+                {temporalMode === 'realtime' ? (
+                  <>
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-600" />
+                    Real-Time SCADA
+                  </>
+                ) : temporalMode === 'predicted' ? (
+                  <>
+                    <Sparkles className="h-2.5 w-2.5" />
+                    Predicted Forecast
+                  </>
+                ) : (
+                  <>
+                    <Clock className="h-2.5 w-2.5" />
+                    Historized Data
+                  </>
+                )}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                   alarmCountNow > 0
                     ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
                     : warnCountNow > 0
@@ -887,12 +1272,12 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
               >
                 {alarmCountNow > 0 ? (
                   <>
-                    <AlertTriangle className="h-3 w-3" /> {alarmCountNow} Active ±3σ Excursion
+                    <AlertTriangle className="h-3 w-3" /> {alarmCountNow} ±3σ Excursion
                     {alarmCountNow > 1 ? 's' : ''}
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 className="h-3 w-3" /> Nominal at t = {currentPoint.timeH.toFixed(0)}h
+                    <CheckCircle2 className="h-3 w-3" /> Nominal
                   </>
                 )}
               </span>
@@ -1207,8 +1592,27 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
               <text x="530" y="191" textAnchor="middle" fontSize={9.5} fontWeight={700} fontFamily="JetBrains Mono, monospace" fill="#5eead4">
                 {activeBatchLabel}
               </text>
-              <text x="530" y="203" textAnchor="middle" fontSize={8} fontWeight={600} fontFamily="JetBrains Mono, monospace" fill="#cbd5e1">
-                {activeVesselLabel} · 100 m³
+              <text
+                x="530"
+                y="203"
+                textAnchor="middle"
+                fontSize={7.8}
+                fontWeight={700}
+                fontFamily="JetBrains Mono, monospace"
+                fill={
+                  temporalMode === 'realtime'
+                    ? '#34d399'
+                    : temporalMode === 'predicted'
+                    ? '#a5b4fc'
+                    : '#cbd5e1'
+                }
+              >
+                {activeVesselLabel} ·{' '}
+                {temporalMode === 'realtime'
+                  ? '● LIVE NOW'
+                  : temporalMode === 'predicted'
+                  ? 'PREDICTED'
+                  : 'HISTORIZED'}
               </text>
 
               {meta.controlStrategy === 'Raman PAT / APC' && (
@@ -1256,31 +1660,57 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
 
               {/* Offline QC Analytical Lab Card */}
               <g transform="translate(784, 300)">
-                <rect x="0" y="0" width="246" height="148" rx="10" fill="#ffffff" stroke="#cbd5e1" strokeWidth={1.4} filter="url(#cardShadow)" />
-                <rect x="0" y="0" width="246" height="24" rx="10" fill="#334155" />
-                <rect x="0" y="14" width="246" height="10" fill="#334155" />
+                <rect
+                  x="0"
+                  y="0"
+                  width="246"
+                  height="148"
+                  rx="10"
+                  fill={temporalMode === 'predicted' ? '#eef2ff' : '#ffffff'}
+                  stroke={temporalMode === 'predicted' ? '#818cf8' : '#cbd5e1'}
+                  strokeDasharray={temporalMode === 'predicted' ? '4 2.5' : undefined}
+                  strokeWidth={1.4}
+                  filter="url(#cardShadow)"
+                />
+                <rect
+                  x="0"
+                  y="0"
+                  width="246"
+                  height="24"
+                  rx="10"
+                  fill={temporalMode === 'predicted' ? '#4338ca' : '#334155'}
+                />
+                <rect
+                  x="0"
+                  y="14"
+                  width="246"
+                  height="10"
+                  fill={temporalMode === 'predicted' ? '#4338ca' : '#334155'}
+                />
                 <text x="10" y="16" fontSize={9.5} fontWeight={700} fill="#ffffff">
-                  QC LAB · OFFLINE ASSAYS (SV-301)
+                  {temporalMode === 'predicted'
+                    ? 'QC LAB · PREDICTED ASSAYS (EST)'
+                    : 'QC LAB · ACTUAL ASSAYS (SV-301)'}
                 </text>
                 {latestOffline ? (
                   <g fontFamily="JetBrains Mono, monospace" fontSize={10}>
-                    <text x="12" y="42" fill="#64748b" fontSize={9}>
-                      Sample: t = {latestOffline.timeH.toFixed(1)}h (Row #{latestOffline.sourceRow})
+                    <text x="12" y="42" fill={temporalMode === 'predicted' ? '#4338ca' : '#64748b'} fontSize={9}>
+                      {temporalMode === 'predicted' ? 'Forecast' : 'Recorded'}: t = {latestOffline.timeH.toFixed(1)}h (Row #{latestOffline.sourceRow})
                     </text>
                     <text x="12" y="64" fill="#475569" fontFamily="Inter, sans-serif" fontWeight={600}>Penicillin (HPLC)</text>
-                    <text x="234" y="64" textAnchor="end" fontWeight={700} fill="#0f172a">
+                    <text x="234" y="64" textAnchor="end" fontWeight={700} fill={temporalMode === 'predicted' ? '#312e81' : '#0f172a'}>
                       {latestOffline.penicillinOffline?.toFixed(2) ?? '—'} g/L
                     </text>
                     <text x="12" y="84" fill="#475569" fontFamily="Inter, sans-serif" fontWeight={600}>Biomass (X)</text>
-                    <text x="234" y="84" textAnchor="end" fontWeight={700} fill="#0f172a">
+                    <text x="234" y="84" textAnchor="end" fontWeight={700} fill={temporalMode === 'predicted' ? '#312e81' : '#0f172a'}>
                       {latestOffline.biomassOffline?.toFixed(2) ?? '—'} g/L
                     </text>
                     <text x="12" y="104" fill="#475569" fontFamily="Inter, sans-serif" fontWeight={600}>PAA Precursor</text>
-                    <text x="234" y="104" textAnchor="end" fontWeight={700} fill="#0f172a">
+                    <text x="234" y="104" textAnchor="end" fontWeight={700} fill={temporalMode === 'predicted' ? '#312e81' : '#0f172a'}>
                       {latestOffline.paaOffline?.toFixed(0) ?? '—'} g/L
                     </text>
                     <text x="12" y="124" fill="#475569" fontFamily="Inter, sans-serif" fontWeight={600}>Broth Viscosity</text>
-                    <text x="234" y="124" textAnchor="end" fontWeight={700} fill="#0f172a">
+                    <text x="234" y="124" textAnchor="end" fontWeight={700} fill={temporalMode === 'predicted' ? '#312e81' : '#0f172a'}>
                       {latestOffline.viscosityOffline?.toFixed(1) ?? '—'} cP
                     </text>
                   </g>
@@ -1291,12 +1721,22 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
 
               {/* Downstream Harvest Tank T-401 */}
               <g transform="translate(784, 470)">
-                <rect x="0" y="0" width="246" height="64" rx="10" fill="#f0fdfa" stroke="#0f766e" strokeWidth={1.5} />
-                <text x="12" y="20" fontSize={9.5} fontWeight={700} fill="#0f766e">
-                  T-401 · HARVEST &amp; RECOVERY
+                <rect
+                  x="0"
+                  y="0"
+                  width="246"
+                  height="64"
+                  rx="10"
+                  fill={isLiveRunningBatch ? '#eef2ff' : '#f0fdfa'}
+                  stroke={isLiveRunningBatch ? '#6366f1' : '#0f766e'}
+                  strokeDasharray={isLiveRunningBatch ? '4 2.5' : undefined}
+                  strokeWidth={1.5}
+                />
+                <text x="12" y="20" fontSize={9.5} fontWeight={700} fill={isLiveRunningBatch ? '#4338ca' : '#0f766e'}>
+                  T-401 · {isLiveRunningBatch ? 'PREDICTED HARVEST' : 'ACTUAL HARVEST & RECOVERY'}
                 </text>
                 <text x="12" y="38" fontSize={10} fill="#475569">
-                  Final:{' '}
+                  {isLiveRunningBatch ? 'Est. Final:' : 'Final:'}{' '}
                   <tspan fontFamily="JetBrains Mono, monospace" fontWeight={700} fill={meta.finalTiterGL < 20 ? '#e11d48' : '#0f172a'}>
                     {meta.finalTiterGL.toFixed(2)} g/L
                   </tspan>
@@ -1363,16 +1803,45 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
             <p className="text-[11px] font-medium text-slate-500">{selectedSpec.equipment}</p>
           </div>
 
-          {/* Live Readout vs Golden Mean (No uppercase Greek bug!) */}
+          {/* Temporal-Aware Readout vs Golden Mean */}
           <div className="grid grid-cols-3 gap-2 text-center">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
-              <div className="text-[10px] font-semibold uppercase text-slate-400">
-                Live (t={currentPoint.timeH.toFixed(0)}h)
+            <div
+              className={`rounded-lg border p-2 ${
+                temporalMode === 'realtime'
+                  ? 'border-emerald-300 bg-emerald-50/70'
+                  : temporalMode === 'predicted'
+                  ? 'border-dashed border-indigo-400 bg-indigo-50/70'
+                  : 'border-teal-200 bg-teal-50/40'
+              }`}
+            >
+              <div
+                className={`flex items-center justify-center gap-1 text-[10px] font-bold uppercase ${
+                  temporalMode === 'realtime'
+                    ? 'text-emerald-700'
+                    : temporalMode === 'predicted'
+                    ? 'text-indigo-700'
+                    : 'text-teal-800'
+                }`}
+              >
+                {temporalMode === 'realtime' && (
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-600" />
+                )}
+                {temporalMode === 'realtime'
+                  ? 'Real-Time'
+                  : temporalMode === 'predicted'
+                  ? 'Predicted'
+                  : 'Historized'}
               </div>
-              <div className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums">
+              <div
+                className={`mt-0.5 font-mono text-base font-bold tabular-nums ${
+                  temporalMode === 'predicted' ? 'text-indigo-950' : 'text-slate-900'
+                }`}
+              >
                 {selectedState.val !== null ? selectedState.val.toFixed(selectedSpec.digits) : '—'}
               </div>
-              <div className="text-[10px] text-slate-500">{selectedSpec.unit}</div>
+              <div className="font-mono text-[10px] text-slate-500">
+                {selectedSpec.unit} · t={currentPoint.timeH.toFixed(0)}h
+              </div>
             </div>
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
               <div className="text-[10px] font-semibold uppercase text-slate-400">Golden Mean</div>
@@ -1389,6 +1858,8 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
                     ? 'text-rose-600'
                     : selectedState.severity === 'warn'
                     ? 'text-amber-600'
+                    : temporalMode === 'predicted'
+                    ? 'text-indigo-700'
                     : 'text-teal-700'
                 }`}
               >
@@ -1399,23 +1870,91 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Live Mini Golden Batch Curve */}
+          {/* Split Trajectory Curve: Actual Historized (Solid) | Real-Time NOW (Emerald Pin) | Predicted Future (Dashed Indigo) */}
           <div>
             <div className="mb-1 flex items-center justify-between text-[11px]">
               <span className="font-semibold text-slate-700">Trajectory vs. ±3σ Golden Corridor</span>
-              <span className="font-mono text-[10px] text-slate-400">
-                Cursor: t={currentPoint.timeH.toFixed(0)}h
+              <span
+                className={`font-mono text-[10px] font-semibold ${
+                  temporalMode === 'realtime'
+                    ? 'text-emerald-700'
+                    : temporalMode === 'predicted'
+                    ? 'text-indigo-700'
+                    : 'text-slate-500'
+                }`}
+              >
+                {temporalMode === 'realtime'
+                  ? `● NOW t=${liveNowHour?.toFixed(1)}h`
+                  : temporalMode === 'predicted'
+                  ? `Forecast t=${currentPoint.timeH.toFixed(0)}h`
+                  : `Actual t=${currentPoint.timeH.toFixed(0)}h`}
               </span>
             </div>
-            <div className="h-32 w-full rounded-lg border border-slate-100 bg-slate-50/50 p-1">
+            <div className="h-36 w-full rounded-lg border border-slate-100 bg-slate-50/50 p-1">
               <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={inspectorSeries} margin={{ top: 6, right: 8, left: -18, bottom: 0 }}>
+                <ComposedChart data={inspectorSeries} margin={{ top: 10, right: 10, left: -16, bottom: 0 }}>
                   <XAxis dataKey="timeH" tick={{ fontSize: 10, fill: '#94a3b8' }} tickFormatter={(v) => `${v}h`} />
                   <YAxis domain={['auto', 'auto']} tick={{ fontSize: 10, fill: '#94a3b8' }} />
                   <Tooltip
-                    formatter={(v: number) => [Number(v).toFixed(selectedSpec.digits), selectedSpec.title]}
-                    labelFormatter={(l) => `t = ${l} h`}
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const pt = payload[0].payload as {
+                        timeH: number;
+                        val: number | null;
+                        mean: number | null;
+                        zone: TemporalMode;
+                      };
+                      const badgeCls =
+                        pt.zone === 'realtime'
+                          ? 'bg-emerald-600 text-white'
+                          : pt.zone === 'predicted'
+                          ? 'bg-indigo-100 text-indigo-800 border border-dashed border-indigo-400'
+                          : 'bg-teal-50 text-teal-900 ring-1 ring-teal-200';
+                      const badgeText =
+                        pt.zone === 'realtime'
+                          ? 'REAL-TIME (NOW)'
+                          : pt.zone === 'predicted'
+                          ? 'PREDICTED FUTURE'
+                          : 'ACTUAL HISTORIZED';
+                      return (
+                        <div className="rounded-lg border border-slate-200 bg-white/95 p-2.5 text-[11px] shadow-lg">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-bold text-slate-900">t = {pt.timeH} h</span>
+                            <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${badgeCls}`}>
+                              {badgeText}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 flex items-baseline justify-between gap-4 font-mono">
+                            <span className="text-slate-500">{selectedSpec.shortName}:</span>
+                            <strong
+                              className={
+                                pt.zone === 'predicted' ? 'text-indigo-700' : 'text-slate-900'
+                              }
+                            >
+                              {pt.val !== null ? `${pt.val.toFixed(selectedSpec.digits)} ${selectedSpec.unit}` : '—'}
+                            </strong>
+                          </div>
+                          {pt.mean !== null && (
+                            <div className="mt-0.5 flex items-baseline justify-between gap-4 font-mono text-[10px] text-slate-500">
+                              <span>Golden Mean:</span>
+                              <span>
+                                {pt.mean.toFixed(selectedSpec.digits)} {selectedSpec.unit}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }}
                   />
+                  {/* Predicted Future Shaded Background Region */}
+                  {isLiveRunningBatch && liveNowPoint && (
+                    <ReferenceArea
+                      x1={liveNowPoint.timeH}
+                      x2={meta.durationH}
+                      fill="#6366f1"
+                      fillOpacity={0.07}
+                    />
+                  )}
                   {meta.faultWindow && (
                     <ReferenceArea
                       x1={meta.faultWindow[0]}
@@ -1436,22 +1975,89 @@ export const ProcessDigitalTwinView: React.FC<Props> = ({
                     type="monotone"
                     dataKey="mean"
                     stroke="#64748b"
-                    strokeWidth={1.2}
-                    strokeDasharray="3 3"
+                    strokeWidth={1.1}
+                    strokeDasharray="2 3"
                     dot={false}
                     isAnimationActive={false}
                   />
+                  {/* Actual Historized Trajectory (Solid Bold Line) */}
                   <Line
                     type="monotone"
-                    dataKey="val"
-                    stroke={selectedState.severity === 'alarm' ? '#e11d48' : '#0f766e'}
-                    strokeWidth={2}
+                    dataKey="actualVal"
+                    stroke={selectedState.severity === 'alarm' && temporalMode !== 'predicted' ? '#e11d48' : '#0f766e'}
+                    strokeWidth={2.2}
                     dot={false}
+                    connectNulls={false}
                     isAnimationActive={false}
                   />
-                  <ReferenceLine x={currentPoint.timeH} stroke="#0f172a" strokeDasharray="2 2" strokeWidth={1.4} />
+                  {/* Predicted Future Trajectory (Dashed Indigo Line) */}
+                  {isLiveRunningBatch && (
+                    <Line
+                      type="monotone"
+                      dataKey="predictedVal"
+                      stroke="#4f46e5"
+                      strokeWidth={2}
+                      strokeDasharray="5 4"
+                      dot={false}
+                      connectNulls={false}
+                      isAnimationActive={false}
+                    />
+                  )}
+                  {/* Real-Time NOW Anchor Line + Glowing Dot */}
+                  {isLiveRunningBatch && liveNowPoint && (
+                    <ReferenceLine
+                      x={liveNowPoint.timeH}
+                      stroke="#059669"
+                      strokeWidth={1.8}
+                      label={{
+                        value: 'NOW',
+                        position: 'insideTopRight',
+                        fill: '#059669',
+                        fontSize: 9,
+                        fontWeight: 700,
+                      }}
+                    />
+                  )}
+                  {isLiveRunningBatch && liveNowSeriesEntry && liveNowSeriesEntry.val !== null && (
+                    <ReferenceDot
+                      x={liveNowSeriesEntry.timeH}
+                      y={liveNowSeriesEntry.val}
+                      r={4.5}
+                      fill="#059669"
+                      stroke="#ffffff"
+                      strokeWidth={2}
+                    />
+                  )}
+                  {/* Scrubber Cursor Reference Line (shown when inspecting past or future away from NOW) */}
+                  {temporalMode !== 'realtime' && (
+                    <ReferenceLine
+                      x={currentPoint.timeH}
+                      stroke={temporalMode === 'predicted' ? '#4f46e5' : '#0f172a'}
+                      strokeDasharray="2 2"
+                      strokeWidth={1.5}
+                    />
+                  )}
                 </ComposedChart>
               </ResponsiveContainer>
+            </div>
+            {/* Compact Chart Legend */}
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 px-0.5 text-[10px] font-medium text-slate-500">
+              <span className="inline-flex items-center gap-1">
+                <span className="h-0.5 w-3.5 rounded bg-teal-700" /> Actual Historized
+              </span>
+              {isLiveRunningBatch && (
+                <>
+                  <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                    <span className="h-2 w-2 rounded-full bg-emerald-600" /> Real-Time Now
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-indigo-700 font-semibold">
+                    <span className="h-0 w-3.5 border-t-2 border-dashed border-indigo-600" /> Predicted Future
+                  </span>
+                </>
+              )}
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-3 rounded-sm bg-slate-300/80" /> ±3σ Golden
+              </span>
             </div>
           </div>
 

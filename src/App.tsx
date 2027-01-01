@@ -236,6 +236,42 @@ export default function App() {
     };
   }, [compareCode, selectedCode, fetchBatch]);
 
+  // Keep live bioreactor SCADA readings fresh every 10s while viewing the Process Digital Twin
+  useEffect(() => {
+    if (activeTab !== 'twin') return;
+    let cancelled = false;
+    const syncTwinLive = async () => {
+      try {
+        const res = await fetch('/api/plant/live');
+        if (!res.ok || cancelled) return;
+        const json: LivePlantPayload = await res.json();
+        if (cancelled) return;
+        setLiveReactors(json.reactors);
+        setLiveContext((prev) => {
+          if (!prev) return prev;
+          const match = json.reactors.find((r) => r.reactorId === prev.reactorId);
+          if (!match) return prev;
+          return {
+            reactorId: match.reactorId,
+            lineName: match.lineName,
+            liveBatchId: match.liveBatchId,
+            batchCode: match.batchCode,
+            simHour: match.simHour,
+            lifecycleState: match.lifecycleState,
+            controlMode: match.controlMode,
+          };
+        });
+      } catch {
+        // ignore transient network blip
+      }
+    };
+    const timer = window.setInterval(syncTwinLive, 10_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeTab]);
+
   const handleSelectBatch = (code: string) => {
     setSelectedCode(code);
     setLiveHourTarget(null);
