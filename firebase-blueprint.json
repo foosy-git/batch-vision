@@ -112,12 +112,52 @@
         "ownerId": { "type": "string", "maxLength": 128 },
         "authorName": { "type": "string", "maxLength": 80 },
         "reactorId": { "type": "string", "maxLength": 16, "pattern": "^(R-201[A-D]|SUITE)$" },
-        "batchCode": { "type": "string", "maxLength": 24, "pattern": "^(BV-[0-9]{4}-[A-D][0-9]{4}|B[0-9]{3}|SUITE)$" },
+        "batchCode": { "type": "string", "maxLength": 24, "pattern": "^(BV-[0-9]{4}-[A-D][0-9]{4}|B[0-9]{3,4}|SUITE)$" },
         "category": { "type": "string", "maxLength": 24, "pattern": "^(QA Hold|Handover|CAPA|Maintenance)$" },
         "note": { "type": "string", "maxLength": 500 },
         "createdAtMs": { "type": "number" }
       },
       "required": ["ownerId", "authorName", "reactorId", "category", "note", "createdAtMs"]
+    },
+    "PlantBatch": {
+      "title": "Synthesized Live Plant Batch Record (B101+)",
+      "description": "Server-generated full batch summary, simulated process inputs, and compact 2h trajectory stored for every new batch adding onto the 100 historical IndPenSim runs.",
+      "type": "object",
+      "properties": {
+        "meta": { "type": "object" },
+        "series": { "type": "array" },
+        "offline": { "type": "array" }
+      },
+      "required": ["meta", "series", "offline"]
+    },
+    "ScheduleSlot": {
+      "title": "Upcoming Manufacturing Schedule Slot",
+      "description": "Server-managed back-to-back scheduled batch slot with simulated process inputs and CIP/SIP turnaround window across R-201A..D.",
+      "type": "object",
+      "properties": {
+        "slotId": { "type": "string", "maxLength": 64 },
+        "reactorId": { "type": "string", "maxLength": 16, "pattern": "^R-201[A-D]$" },
+        "batchId": { "type": "number" },
+        "batchCode": { "type": "string", "maxLength": 16 },
+        "liveBatchId": { "type": "string", "maxLength": 24 },
+        "sequenceOrder": { "type": "number" },
+        "cipStartMs": { "type": "number" },
+        "cipEndMs": { "type": "number" },
+        "plannedStartMs": { "type": "number" },
+        "plannedEndMs": { "type": "number" },
+        "processInputs": { "type": "object" },
+        "status": { "type": "string", "maxLength": 24 }
+      },
+      "required": [
+        "slotId",
+        "reactorId",
+        "batchId",
+        "batchCode",
+        "liveBatchId",
+        "plannedStartMs",
+        "plannedEndMs",
+        "status"
+      ]
     }
   },
   "firestore": {
@@ -132,6 +172,14 @@
     "/plant_alarms/{alarmId}": {
       "schema": "PlantAlarm",
       "description": "Server-logged process excursion alarms with authenticated operator acknowledgement."
+    },
+    "/plant_batches/{batchCode}": {
+      "schema": "PlantBatch",
+      "description": "Server-managed full batch telemetry and simulated process inputs for every new plant batch (B101+) extending the 100 historical batches."
+    },
+    "/plant_schedule/{slotId}": {
+      "schema": "ScheduleSlot",
+      "description": "Server-managed rolling back-to-back manufacturing schedule queue across all 4 bioreactors."
     },
     "/shift_notes/{noteId}": {
       "schema": "ShiftNote",

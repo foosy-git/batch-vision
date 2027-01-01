@@ -8,9 +8,11 @@ import {
 import {
   Activity,
   AlertTriangle,
+  CalendarClock,
   CheckCircle2,
   Clock,
   ExternalLink,
+  FastForward,
   Flame,
   LogIn,
   LogOut,
@@ -50,6 +52,8 @@ interface Props {
   onLiveDataSynced?: (reactors: LiveReactor[]) => void;
   onWatchLiveTwin: (ctx: LiveBatchContext) => void;
   onInspectGolden: (batchCode: string, ctx?: LiveBatchContext) => void;
+  onOpenSchedule?: () => void;
+  onCampaignUpdated?: () => void;
 }
 
 function formatUtcClock(ms: number) {
@@ -81,6 +85,8 @@ export const LivePlantFloorView: React.FC<Props> = ({
   onLiveDataSynced,
   onWatchLiveTwin,
   onInspectGolden,
+  onOpenSchedule,
+  onCampaignUpdated,
 }) => {
   const [liveData, setLiveData] = useState<LivePlantPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -209,6 +215,7 @@ export const LivePlantFloorView: React.FC<Props> = ({
       }
       setLiveData(json);
       onLiveDataSynced?.(json.reactors);
+      onCampaignUpdated?.();
       setFeedback({ tone: 'ok', text: successMsg });
       setControlOpenReactor(null);
       setAckTargetId(null);
@@ -310,6 +317,14 @@ export const LivePlantFloorView: React.FC<Props> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenSchedule && (
+            <button
+              onClick={onOpenSchedule}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-900 transition hover:bg-teal-100"
+            >
+              <CalendarClock className="h-3.5 w-3.5" /> Upcoming Schedule ({summary.scheduledUpcomingCount ?? 12})
+            </button>
+          )}
           <button
             onClick={fetchLive}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
@@ -385,7 +400,7 @@ export const LivePlantFloorView: React.FC<Props> = ({
               {summary.activeReactors} / 4
             </span>
             <span className="text-xs text-slate-500">
-              {summary.cipReactors > 0 ? `${summary.cipReactors} in CIP/SIP` : 'All producing'}
+              {summary.cipReactors > 0 ? `${summary.cipReactors} in CIP/SIP` : 'Back-to-back active'}
             </span>
           </div>
         </div>
@@ -413,29 +428,31 @@ export const LivePlantFloorView: React.FC<Props> = ({
 
         <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
           <div className="flex items-center justify-between text-[11px] font-medium text-slate-500">
-            <span>Historian RFT %</span>
+            <span>Stored Campaign Batches</span>
             <CheckCircle2 className="h-4 w-4 text-teal-700" />
           </div>
           <div className="mt-1.5 flex items-baseline gap-2">
             <span className="font-mono text-2xl font-bold text-slate-900 tabular-nums">
-              {summary.rollingRftPct.toFixed(1)}%
+              {summary.totalCampaignBatches ?? 100 + summary.completedRunsCount}
             </span>
-            <span className="text-xs text-slate-500">
-              across {summary.completedRunsCount} archived runs
+            <span className="text-xs font-medium text-teal-700">
+              100 base + {summary.newPlantBatchesCount ?? summary.completedRunsCount} new
             </span>
           </div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
           <div className="flex items-center justify-between text-[11px] font-medium text-slate-500">
-            <span>Archived API Harvested</span>
+            <span>Historian RFT &amp; Harvest</span>
             <Sparkles className="h-4 w-4 text-slate-500" />
           </div>
-          <div className="mt-1.5 flex items-baseline gap-1.5">
+          <div className="mt-1.5 flex items-baseline gap-2">
             <span className="font-mono text-2xl font-bold text-slate-900 tabular-nums">
-              {summary.cumulativeYieldKg.toLocaleString()}
+              {summary.rollingRftPct.toFixed(0)}%
             </span>
-            <span className="text-xs font-medium text-slate-500">kg</span>
+            <span className="text-xs font-medium text-slate-500">
+              {summary.cumulativeYieldKg.toLocaleString()} kg archived
+            </span>
           </div>
         </div>
       </div>
@@ -459,10 +476,10 @@ export const LivePlantFloorView: React.FC<Props> = ({
                   : 'border-slate-200'
               }`}
             >
-              {/* Card Top Header with Prominent Unique Batch ID */}
+              {/* Card Top Header with Prominent Latest Batch # & Unique cGMP ID */}
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono text-base font-bold text-slate-900">
                       {r.reactorId}
                     </span>
@@ -475,20 +492,30 @@ export const LivePlantFloorView: React.FC<Props> = ({
                           : 'bg-slate-900 text-teal-300'
                       }`}
                     >
-                      {isCip ? `NEXT: ${r.nextBatchId || 'QUEUED'}` : r.liveBatchId}
+                      {isCip ? `NEXT: ${r.nextBatchId || 'QUEUED'}` : `${r.batchCode} · ${r.liveBatchId}`}
                     </span>
                     <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
                       {r.controlMode}
                     </span>
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                    <span className="font-medium text-slate-700">{r.lineName}</span>
-                    <span>·</span>
-                    <span>{r.phase}</span>
-                    <span>·</span>
-                    <span className="font-mono text-[10px] text-slate-400">
-                      Profile {r.batchCode}
-                    </span>
+                    <span className="font-semibold text-slate-700">{r.lineName}</span>
+                    {r.processInputs?.inoculumLot && (
+                      <>
+                        <span>·</span>
+                        <span className="font-mono text-[10px] text-slate-500">
+                          Seed {r.processInputs.inoculumLot}
+                        </span>
+                      </>
+                    )}
+                    {r.templateBatchCode && (
+                      <>
+                        <span>·</span>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          Model {r.templateBatchCode}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -514,17 +541,71 @@ export const LivePlantFloorView: React.FC<Props> = ({
                 </span>
               </div>
 
-              {/* Progress Bar */}
-              <div className="mt-3">
+              {/* Active Running Process Step Banner & 5-Step Process Stepper */}
+              <div className="mt-3 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                  <span className="font-bold text-slate-900">
+                    {r.currentStep
+                      ? `Step ${r.currentStep.stepNumber}/5 · ${r.currentStep.name}`
+                      : r.phase}
+                  </span>
+                  {r.currentStep && (
+                    <span className="font-mono text-[10px] font-semibold text-teal-800 tabular-nums">
+                      {r.currentStep.elapsedInStepH.toFixed(1)}h / {r.currentStep.stepDurationH}h in step
+                    </span>
+                  )}
+                </div>
+                {r.currentStep && (
+                  <div className="mt-0.5 truncate text-[10px] text-slate-500" title={r.currentStep.activeOperation}>
+                    {r.currentStep.equipment} — {r.currentStep.activeOperation}
+                  </div>
+                )}
+
+                {r.stepTimeline && r.stepTimeline.length === 5 && (
+                  <div className="mt-2 grid grid-cols-5 gap-1">
+                    {r.stepTimeline.map((st) => (
+                      <div key={st.stepCode} className="min-w-0">
+                        <div
+                          className={`h-1.5 w-full rounded-full ${
+                            st.status === 'completed'
+                              ? 'bg-teal-600'
+                              : st.status === 'active'
+                              ? isAlarm
+                                ? 'animate-pulse bg-rose-600'
+                                : 'animate-pulse bg-teal-500'
+                              : 'bg-slate-200'
+                          }`}
+                        />
+                        <div
+                          className={`mt-0.5 truncate text-center text-[9px] font-semibold ${
+                            st.status === 'active'
+                              ? isAlarm
+                                ? 'text-rose-700'
+                                : 'text-teal-800'
+                              : st.status === 'completed'
+                              ? 'text-slate-600'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {st.stepNumber}. {st.shortName}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Overall Batch Progress Bar */}
+              <div className="mt-2.5">
                 <div className="flex items-center justify-between text-[11px] tabular-nums">
                   <span className="font-mono font-semibold text-slate-700">
                     {isCip
                       ? `CIP/SIP ${r.simHour.toFixed(1)}h / 12.0h`
-                      : `t = ${r.simHour.toFixed(1)}h / ${r.durationH.toFixed(0)}h (${r.progressPct.toFixed(0)}%)`}
+                      : `Batch t = ${r.simHour.toFixed(1)}h / ${r.durationH.toFixed(0)}h (${r.progressPct.toFixed(0)}%)`}
                   </span>
                   <span className="text-slate-500">{formatRemaining(r)}</span>
                 </div>
-                <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                   <div
                     className={`h-full rounded-full transition-all duration-500 ${
                       isAlarm ? 'bg-rose-600' : isCip ? 'bg-slate-700' : 'bg-teal-600'
@@ -600,9 +681,22 @@ export const LivePlantFloorView: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Status Strip */}
+              {/* Active Simulated Process Inputs + Status Strip */}
+              {r.processInputs && !isCip && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-slate-100 bg-white px-2.5 py-1 font-mono text-[10px] text-slate-600 tabular-nums">
+                  <span>
+                    Inputs: <strong>Fs {r.processInputs.sugarFeedBaseLH}</strong> ·{' '}
+                    <strong>PAA {r.processInputs.paaFeedBaseLH}</strong> L/h ·{' '}
+                    <strong>Air {r.processInputs.aerationRateLMin}</strong> L/m
+                  </span>
+                  <span className="text-slate-500">
+                    SP {r.processInputs.tempSetpointC}°C / pH {r.processInputs.phSetpoint}
+                  </span>
+                </div>
+              )}
+
               <div
-                className={`mt-2.5 flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px] ${
+                className={`mt-2 flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px] ${
                   isAlarm
                     ? 'bg-rose-50 font-semibold text-rose-800'
                     : 'bg-slate-50 text-slate-600'
@@ -613,6 +707,32 @@ export const LivePlantFloorView: React.FC<Props> = ({
                   T²={r.liveT2.toFixed(0)} · SPE={r.liveSpe.toFixed(0)}
                 </span>
               </div>
+
+              {/* Next Back-to-Back Scheduled Batch Strip */}
+              {r.nextScheduled && (
+                <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-2.5 py-1.5 text-[11px]">
+                  <div className="min-w-0 truncate text-slate-600">
+                    <span className="font-semibold text-slate-700">Next Back-to-Back:</span>{' '}
+                    <span className="font-mono font-bold text-slate-900">
+                      {r.nextScheduled.batchCode}
+                    </span>{' '}
+                    <span className="font-mono text-[10px] text-slate-500">
+                      ({r.nextScheduled.liveBatchId})
+                    </span>{' '}
+                    <span className="text-[10px] text-slate-400">
+                      · {formatLocalShort(r.nextScheduled.plannedStartMs)}
+                    </span>
+                  </div>
+                  {onOpenSchedule && (
+                    <button
+                      onClick={onOpenSchedule}
+                      className="shrink-0 text-[10px] font-bold text-teal-700 hover:text-teal-900"
+                    >
+                      Schedule →
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Card Action Footer */}
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
@@ -680,7 +800,7 @@ export const LivePlantFloorView: React.FC<Props> = ({
                                 `fault-${r.reactorId}-${sc.key}`,
                                 `/api/plant/reactors/${r.reactorId}/inject-fault`,
                                 { scenarioKey: sc.key },
-                                `Injected ${sc.label} on ${r.reactorId}.`
+                                `Injected ${sc.label} on ${r.reactorId} as a new unique batch.`
                               )
                             }
                             className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[11px] font-medium text-slate-700 hover:bg-rose-50 hover:text-rose-800"
@@ -692,7 +812,21 @@ export const LivePlantFloorView: React.FC<Props> = ({
                           </button>
                         ))}
                       </div>
-                      <div className="mt-2 border-t border-slate-100 pt-2">
+                      <div className="mt-2 space-y-1 border-t border-slate-100 pt-2">
+                        <button
+                          disabled={Boolean(actionBusy)}
+                          onClick={() =>
+                            callOperatorEndpoint(
+                              `next-${r.reactorId}`,
+                              `/api/plant/reactors/${r.reactorId}/start-next`,
+                              {},
+                              `Archived ${r.batchCode} and initiated next scheduled back-to-back batch on ${r.reactorId}.`
+                            )
+                          }
+                          className="flex w-full items-center gap-1.5 rounded-lg bg-teal-50 px-2 py-1.5 text-left text-[11px] font-bold text-teal-900 hover:bg-teal-100"
+                        >
+                          <FastForward className="h-3.5 w-3.5" /> Initiate Next Scheduled Batch Now
+                        </button>
                         <button
                           disabled={Boolean(actionBusy)}
                           onClick={() =>
@@ -700,7 +834,7 @@ export const LivePlantFloorView: React.FC<Props> = ({
                               `golden-${r.reactorId}`,
                               `/api/plant/reactors/${r.reactorId}/restore`,
                               { mode: 'golden' },
-                              `Restored ${r.reactorId} to nominal Raman PAT Golden run (B075).`
+                              `Started a fresh nominal Raman PAT Golden run on ${r.reactorId}.`
                             )
                           }
                           className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold text-teal-800 hover:bg-teal-50"
@@ -976,11 +1110,14 @@ export const LivePlantFloorView: React.FC<Props> = ({
                     className="cursor-pointer transition hover:bg-slate-50"
                   >
                     <td className="px-2 py-2">
-                      <div className="font-mono font-bold text-slate-900">
-                        {cb.liveBatchId || cb.runId}
+                      <div className="flex items-center gap-1.5 font-mono font-bold text-slate-900">
+                        <span className="rounded bg-slate-100 px-1 py-0.5 text-[10px] text-slate-800">
+                          {cb.batchCode}
+                        </span>
+                        <span>{cb.liveBatchId || cb.runId}</span>
                       </div>
-                      <div className="text-[10px] text-slate-400">
-                        {cb.reactorId} · Profile {cb.batchCode} · {formatLocalShort(cb.completedAtMs)}
+                      <div className="mt-0.5 text-[10px] text-slate-400">
+                        {cb.reactorId} · {cb.durationH.toFixed(0)}h · {formatLocalShort(cb.completedAtMs)}
                       </div>
                     </td>
                     <td

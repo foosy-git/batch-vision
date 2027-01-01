@@ -277,15 +277,21 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
         })}
       </div>
 
-      {/* Campaign-Wide 100-Batch I-Chart */}
+      {/* Campaign-Wide Dynamic I-Chart (B001–Latest) */}
+      {(() => {
+        const maxBatchId = Math.max(100, ...overview.batches.map((b) => b.batchId));
+        const maxBatchCode = `B${String(maxBatchId).padStart(3, '0')}`;
+        const dynamicTicks = [1, 15, 30, 45, 60, 75, 90, 100];
+        if (maxBatchId > 100) dynamicTicks.push(maxBatchId);
+        return (
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-col gap-3 border-b border-slate-100 pb-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h3 className="text-sm font-bold text-slate-900">
-              Campaign Stage 3 CPV I-Chart (B001–B100)
+              Campaign Stage 3 CPV I-Chart (B001–{maxBatchCode})
             </h3>
             <p className="mt-0.5 text-xs text-slate-500">
-              Click any batch point to open its Golden Batch trajectory.
+              Click any batch point to open its Golden Batch trajectory · Includes {overview.batches.length} total batches.
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -312,8 +318,8 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
               <XAxis
                 dataKey="batchId"
                 type="number"
-                domain={[1, 100]}
-                ticks={[1, 15, 30, 45, 60, 75, 90, 100]}
+                domain={[1, maxBatchId]}
+                ticks={dynamicTicks}
                 tickFormatter={(v) => `B${String(v).padStart(3, '0')}`}
                 tick={{ fontSize: 11, fill: '#64748b' }}
               />
@@ -343,6 +349,9 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
 
               <ReferenceArea x1={61} x2={90} fill="#0f766e" fillOpacity={0.05} />
               <ReferenceArea x1={91} x2={100} fill="#e11d48" fillOpacity={0.06} />
+              {maxBatchId > 100 && (
+                <ReferenceArea x1={101} x2={maxBatchId} fill="#4f46e5" fillOpacity={0.07} />
+              )}
 
               <ReferenceLine
                 y={cfg.lsl}
@@ -438,6 +447,11 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-rose-600" /> Fault Runs (B091–B100)
             </span>
+            {maxBatchId > 100 && (
+              <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-700">
+                <span className="h-2.5 w-2.5 rounded-full bg-indigo-600" /> Live Plant (B101–{maxBatchCode})
+              </span>
+            )}
           </div>
 
           {metric === 'finalTiterGL' && (
@@ -464,6 +478,8 @@ export const CpvCapabilityView: React.FC<Props> = ({ overview, onInspectBatch })
           )}
         </div>
       </div>
+        );
+      })()}
 
       {/* Bottom Split: Titer Histogram + Multi-Regime APQR Capability Table */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">

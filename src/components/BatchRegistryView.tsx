@@ -37,10 +37,14 @@ export const BatchRegistryView: React.FC<Props> = ({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = overview.batches.filter((b) => {
-      if (regimeFilter !== 'ALL' && b.controlStrategy !== regimeFilter) return false;
+      if (regimeFilter === 'LIVE_PLANT' && !(b.sourceType === 'live_plant' || b.batchId > 100)) {
+        return false;
+      } else if (regimeFilter !== 'ALL' && regimeFilter !== 'LIVE_PLANT' && b.controlStrategy !== regimeFilter) {
+        return false;
+      }
       if (statusFilter !== 'ALL' && b.status !== statusFilter) return false;
       if (q) {
-        const hay = `${b.batchCode} ${b.controlStrategy} ${b.diagnosticLabel} ${b.contributors[0]?.label ?? ''}`.toLowerCase();
+        const hay = `${b.batchCode} ${b.liveBatchId ?? ''} ${b.reactorId ?? ''} ${b.controlStrategy} ${b.diagnosticLabel} ${b.contributors[0]?.label ?? ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -75,6 +79,8 @@ export const BatchRegistryView: React.FC<Props> = ({
     return 'bg-teal-50 text-teal-800 ring-1 ring-teal-200';
   };
 
+  const livePlantCount = overview.batches.filter((b) => b.sourceType === 'live_plant' || b.batchId > 100).length;
+
   return (
     <div className="space-y-4">
       {/* Filter & Bulk Export Bar */}
@@ -86,7 +92,7 @@ export const BatchRegistryView: React.FC<Props> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search batch ID, fault mode, or CPP…"
+              placeholder="Search B101+, BV ID, vessel, or fault…"
               className="w-60 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
             />
           </div>
@@ -96,7 +102,10 @@ export const BatchRegistryView: React.FC<Props> = ({
             onChange={(e) => setRegimeFilter(e.target.value)}
             className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:outline-none"
           >
-            <option value="ALL">All Control Regimes (100)</option>
+            <option value="ALL">All Campaign Lots ({overview.batches.length})</option>
+            {livePlantCount > 0 && (
+              <option value="LIVE_PLANT">Live Plant Runs · B101+ ({livePlantCount})</option>
+            )}
             {(['Recipe-Driven', 'Operator-Controlled', 'Raman PAT / APC', 'Fault / Deviation'] as ControlStrategy[]).map(
               (r) => (
                 <option key={r} value={r}>
@@ -120,7 +129,7 @@ export const BatchRegistryView: React.FC<Props> = ({
 
         <div className="flex items-center gap-2.5">
           <span className="font-mono text-xs text-slate-500">
-            <strong className="text-slate-900">{filtered.length}</strong> / 100 batches
+            <strong className="text-slate-900">{filtered.length}</strong> / {overview.batches.length} batches
           </span>
           <button
             onClick={() => exportCampaignCsv(filtered, overview.dataset.doi)}
@@ -167,9 +176,24 @@ export const BatchRegistryView: React.FC<Props> = ({
               {filtered.map((b: BatchSummary) => {
                 const mspcBreach =
                   b.maxT2 > overview.mspcLimits.t2Action99 || b.maxSpe > overview.mspcLimits.speAction99;
+                const isNewLive = b.sourceType === 'live_plant' || b.batchId > 100;
                 return (
-                  <tr key={b.batchCode} className="transition hover:bg-slate-50/80">
-                    <td className="px-3.5 py-2.5 font-mono font-bold text-slate-900">{b.batchCode}</td>
+                  <tr key={b.batchCode} className={`transition hover:bg-slate-50/80 ${isNewLive ? 'bg-teal-50/25' : ''}`}>
+                    <td className="px-3.5 py-2.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-bold text-slate-900">{b.batchCode}</span>
+                        {b.isLiveRunning && (
+                          <span className="rounded bg-teal-600 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                            LIVE
+                          </span>
+                        )}
+                      </div>
+                      {b.liveBatchId && (
+                        <div className="font-mono text-[10px] text-slate-500">
+                          {b.liveBatchId} {b.reactorId ? `· ${b.reactorId}` : ''}
+                        </div>
+                      )}
+                    </td>
                     <td className="px-2.5 py-2.5 text-slate-600">{b.controlStrategy.split(' ')[0]}</td>
                     <td className="px-2.5 py-2.5">
                       <span

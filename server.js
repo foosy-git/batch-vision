@@ -109,20 +109,31 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-app.get('/api/overview', (_req, res) => {
-  res.json(overviewData);
+app.get('/api/overview', async (_req, res) => {
+  try {
+    const extended = await plantEngine.getExtendedOverview();
+    return res.json(extended);
+  } catch (err) {
+    console.error('Error building extended overview:', err);
+    return res.json(overviewData);
+  }
 });
 
 app.get('/api/envelope', (_req, res) => {
   res.json(envelopeData);
 });
 
-app.get('/api/batches/:code', (req, res) => {
-  const batch = loadBatch(req.params.code);
-  if (!batch) {
-    return res.status(404).json({ error: `Batch ${req.params.code} not found` });
+app.get('/api/batches/:code', async (req, res) => {
+  try {
+    const batch = await plantEngine.getBatchDetail(req.params.code);
+    if (!batch) {
+      return res.status(404).json({ error: `Batch ${req.params.code} not found` });
+    }
+    return res.json(batch);
+  } catch (err) {
+    console.error('Error fetching batch detail:', err);
+    return res.status(500).json({ error: 'Unable to load batch telemetry' });
   }
-  return res.json(batch);
 });
 
 // 24/7 Live Plant Control Room API (public read-only telemetry synced with Cloud Firestore)
@@ -133,6 +144,44 @@ app.get('/api/plant/live', async (_req, res) => {
   } catch (err) {
     console.error('Error syncing live plant state:', err);
     return res.status(500).json({ error: 'Failed to sync live plant telemetry' });
+  }
+});
+
+// Upcoming 4-Bioreactor Manufacturing Schedule & Process Step Analysis API
+app.get('/api/plant/schedule', async (_req, res) => {
+  try {
+    const sched = await plantEngine.getScheduleSnapshot();
+    return res.json(sched);
+  } catch (err) {
+    console.error('Error loading manufacturing schedule:', err);
+    return res.status(500).json({ error: 'Failed to load manufacturing schedule' });
+  }
+});
+
+// Authenticated Operator Action: Customize Simulated Process Inputs for an Upcoming Scheduled Batch
+app.post('/api/plant/schedule/:slotId', requireOperatorAuth, async (req, res) => {
+  try {
+    const updated = await plantEngine.updateScheduleSlot({
+      slotId: req.params.slotId,
+      reactorId: req.body?.reactorId,
+      overrides: req.body?.processInputs ?? req.body ?? {},
+      operator: req.operator,
+    });
+    return res.json(updated);
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Unable to update scheduled batch inputs' });
+  }
+});
+
+// Authenticated Operator Action: Archive Current Run & Initiate Next Scheduled Back-to-Back Batch
+app.post('/api/plant/reactors/:reactorId/start-next', requireOperatorAuth, async (req, res) => {
+  try {
+    const updated = await plantEngine.startNextScheduledBatch({
+      reactorId: req.params.reactorId,
+    });
+    return res.json(updated);
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Unable to initiate next scheduled batch' });
   }
 });
 

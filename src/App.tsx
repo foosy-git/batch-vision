@@ -3,6 +3,7 @@ import {
   Activity,
   BarChart3,
   BookOpen,
+  CalendarClock,
   ClipboardList,
   Download,
   FileText,
@@ -25,6 +26,7 @@ import type {
   OverviewPayload,
 } from './types';
 import { LivePlantFloorView } from './components/LivePlantFloorView';
+import { ManufacturingScheduleView } from './components/ManufacturingScheduleView';
 import { CampaignOverviewView } from './components/CampaignOverviewView';
 import { ProcessDigitalTwinView } from './components/ProcessDigitalTwinView';
 import { GoldenBatchView } from './components/GoldenBatchView';
@@ -35,7 +37,7 @@ import { MethodologyModal } from './components/MethodologyModal';
 import { BatchPicker } from './components/BatchPicker';
 import { exportBatchCsv, printDeviationReport } from './utils/export';
 
-type TabId = 'live' | 'overview' | 'twin' | 'golden' | 'mspc' | 'cpv' | 'registry';
+type TabId = 'live' | 'schedule' | 'overview' | 'twin' | 'golden' | 'mspc' | 'cpv' | 'registry';
 
 const NAV_ITEMS: {
   id: TabId;
@@ -50,6 +52,12 @@ const NAV_ITEMS: {
     subtitle: '24/7 Real-Time 4-Vessel Suite',
     icon: Radio,
     liveDot: true,
+  },
+  {
+    id: 'schedule',
+    label: 'Manufacturing Schedule',
+    subtitle: '4-Vessel Back-to-Back Plan',
+    icon: CalendarClock,
   },
   {
     id: 'overview',
@@ -84,7 +92,7 @@ const NAV_ITEMS: {
   {
     id: 'registry',
     label: 'Batch Registry',
-    subtitle: '100-Batch Audit & Exports',
+    subtitle: 'Campaign Audit & Exports',
     icon: ClipboardList,
   },
 ];
@@ -134,6 +142,18 @@ export default function App() {
       }
     }
     return null;
+  }, []);
+
+  const refreshOverview = useCallback(async () => {
+    try {
+      const res = await fetch('/api/overview');
+      if (!res.ok) return;
+      const ovJson: OverviewPayload = await res.json();
+      setOverview(ovJson);
+      cacheRef.current.clear();
+    } catch {
+      // keep existing overview on transient error
+    }
   }, []);
 
   useEffect(() => {
@@ -357,9 +377,19 @@ export default function App() {
           <div className="mt-1 font-semibold text-slate-900">P. chrysogenum Fed-Batch</div>
           <div className="mt-2 space-y-1 text-[11px] text-slate-600 tabular-nums">
             <div className="flex justify-between">
-              <span>Reference Library</span>
-              <strong className="font-mono text-slate-900">{overview.dataset.totalBatches} lots</strong>
+              <span>Campaign Library</span>
+              <strong className="font-mono text-slate-900">
+                {overview.dataset.totalBatches} lots
+              </strong>
             </div>
+            {(overview.dataset.newPlantBatches ?? 0) > 0 && (
+              <div className="flex justify-between">
+                <span>New Plant Lots</span>
+                <strong className="font-mono text-indigo-700">
+                  +{overview.dataset.newPlantBatches} (B101+)
+                </strong>
+              </div>
+            )}
             <div className="flex justify-between">
               <span>Raman PAT RFT</span>
               <strong className="font-mono text-teal-700">{ramanInSpec.toFixed(0)}%</strong>
@@ -435,12 +465,12 @@ export default function App() {
                 {isBatchContextTab && liveContext && (
                   <span className="inline-flex items-center gap-1.5 rounded-md bg-teal-50 px-2 py-0.5 font-mono text-[11px] font-bold text-teal-900 ring-1 ring-teal-200">
                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-teal-600" />
-                    {liveContext.liveBatchId} · {liveContext.reactorId}
+                    {liveContext.batchCode} · {liveContext.liveBatchId} · {liveContext.reactorId}
                   </span>
                 )}
               </div>
               <p className="hidden text-[11px] text-slate-500 sm:block">
-                IndPenSim V3.1 · 100,000 L Upstream Suite ·{' '}
+                IndPenSim V3.1 + Live 4-Vessel Suite · {overview.dataset.totalBatches} Total Lots ·{' '}
                 {overview.dataset.totalRawSamples.toLocaleString()} Sensor Records
               </p>
             </div>
@@ -453,7 +483,7 @@ export default function App() {
                   batches={overview.batches}
                   selectedCode={selectedCode}
                   onSelect={handleSelectBatch}
-                  label={liveContext ? 'Ref Profile' : 'Batch'}
+                  label={liveContext ? 'Active Lot' : 'Batch'}
                 />
                 {activeBatch && (
                   <>
@@ -508,6 +538,16 @@ export default function App() {
               }}
               onWatchLiveTwin={handleWatchLiveTwin}
               onInspectGolden={(code, ctx) => handleInvestigateBatch(code, { liveCtx: ctx })}
+              onOpenSchedule={() => setActiveTab('schedule')}
+              onCampaignUpdated={refreshOverview}
+            />
+          )}
+
+          {activeTab === 'schedule' && (
+            <ManufacturingScheduleView
+              user={user}
+              onWatchLiveTwin={handleWatchLiveTwin}
+              onCampaignUpdated={refreshOverview}
             />
           )}
 

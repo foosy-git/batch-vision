@@ -13,6 +13,7 @@ interface Props {
 }
 
 const GROUPS = [
+  { key: 'LIVE_PLANT', label: 'Live Plant Runs (B101+)', dot: 'bg-indigo-600' },
   { key: 'Fault / Deviation', label: 'Fault / Deviation (B091–B100)', dot: 'bg-rose-600' },
   { key: 'Raman PAT / APC', label: 'Raman PAT Golden (B061–B090)', dot: 'bg-teal-600' },
   { key: 'Operator-Controlled', label: 'Operator-Controlled (B031–B060)', dot: 'bg-amber-500' },
@@ -51,15 +52,25 @@ export const BatchPicker: React.FC<Props> = ({
     const q = query.trim().toLowerCase();
     return GROUPS.map((g) => {
       const items = batches.filter((b) => {
-        if (b.controlStrategy !== g.key) return false;
+        const isLivePlant = b.sourceType === 'live_plant' || b.batchId > 100;
+        if (g.key === 'LIVE_PLANT') {
+          if (!isLivePlant) return false;
+        } else {
+          if (isLivePlant || b.controlStrategy !== g.key) return false;
+        }
         if (excludeCode && b.batchCode === excludeCode) return false;
         if (!q) return true;
         return (
           b.batchCode.toLowerCase().includes(q) ||
+          (b.liveBatchId || '').toLowerCase().includes(q) ||
+          (b.reactorId || '').toLowerCase().includes(q) ||
           b.diagnosticLabel.toLowerCase().includes(q) ||
           b.status.toLowerCase().includes(q)
         );
       });
+      if (g.key === 'LIVE_PLANT') {
+        items.sort((a, b) => b.batchId - a.batchId);
+      }
       return { ...g, items };
     }).filter((g) => g.items.length > 0);
   }, [batches, query, excludeCode]);

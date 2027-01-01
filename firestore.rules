@@ -30,6 +30,20 @@ rules_version = '2';
 //     primaryDriver, createdAtMs, acknowledged, acknowledgedByUid,
 //     acknowledgedByName, acknowledgedAtMs, ackNote
 //
+// Collection: plant_batches/{batchCode}
+//   Server-owned synthesized full batch records (B101+) extending the 100
+//   historical IndPenSim runs. Managed exclusively by the Express backend
+//   via Firebase Admin SDK.
+//   Fields: meta, series, offline
+//
+// Collection: plant_schedule/{slotId}
+//   Server-owned rolling back-to-back manufacturing schedule queue with
+//   CIP/SIP turnaround windows across R-201A..D. Managed exclusively by
+//   the Express backend via Firebase Admin SDK.
+//   Fields: slotId, reactorId, batchId, batchCode, liveBatchId,
+//     sequenceOrder, cipStartMs, cipEndMs, plannedStartMs, plannedEndMs,
+//     processInputs, status
+//
 // Collection: shift_notes/{noteId}
 //   Document ID: Auto-generated Firestore document ID (via addDoc)
 //   Strictly private per-user operator shift handover & QA logbook entries
@@ -38,7 +52,7 @@ rules_version = '2';
 //     - ownerId: string (required, immutable, 1..128 chars, == request.auth.uid)
 //     - authorName: string (required, immutable, 1..80 chars)
 //     - reactorId: string (required, enum: 'R-201A', 'R-201B', 'R-201C', 'R-201D', 'SUITE')
-//     - batchCode: string (required, 1..24 chars, matches '^(BV-[0-9]{4}-[A-D][0-9]{4}|B[0-9]{3}|SUITE)$')
+//     - batchCode: string (required, 1..24 chars, matches '^(BV-[0-9]{4}-[A-D][0-9]{4}|B[0-9]{3,4}|SUITE)$')
 //     - category: string (required, enum: 'QA Hold', 'Handover', 'CAPA', 'Maintenance')
 //     - note: string (required, 1..500 chars)
 //     - createdAtMs: int (required, immutable, epoch ms in [1577836800000, 4102444800000])
@@ -54,6 +68,12 @@ rules_version = '2';
 //   - get/list/create/update/delete: Server Admin SDK ONLY (client denied)
 //
 // Collection: plant_alarms/{alarmId}
+//   - get/list/create/update/delete: Server Admin SDK ONLY (client denied)
+//
+// Collection: plant_batches/{batchCode}
+//   - get/list/create/update/delete: Server Admin SDK ONLY (client denied)
+//
+// Collection: plant_schedule/{slotId}
 //   - get/list/create/update/delete: Server Admin SDK ONLY (client denied)
 //
 // Collection: shift_notes/{noteId}
@@ -125,7 +145,7 @@ service cloud.firestore {
         && data.reactorId is string
         && data.reactorId in ['R-201A', 'R-201B', 'R-201C', 'R-201D', 'SUITE']
         && validStringLength(data.batchCode, 1, 24)
-        && data.batchCode.matches('^(BV-[0-9]{4}-[A-D][0-9]{4}|B[0-9]{3}|SUITE)$')
+        && data.batchCode.matches('^(BV-[0-9]{4}-[A-D][0-9]{4}|B[0-9]{3,4}|SUITE)$')
         && data.category is string
         && data.category in ['QA Hold', 'Handover', 'CAPA', 'Maintenance']
         && validStringLength(data.note, 1, 500)
@@ -148,6 +168,14 @@ service cloud.firestore {
     }
 
     match /plant_alarms/{alarmId} {
+      allow read, write: if false;
+    }
+
+    match /plant_batches/{batchCode} {
+      allow read, write: if false;
+    }
+
+    match /plant_schedule/{slotId} {
       allow read, write: if false;
     }
 
